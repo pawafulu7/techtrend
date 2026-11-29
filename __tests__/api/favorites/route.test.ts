@@ -146,8 +146,12 @@ describe('/api/favorites', () => {
         totalPages: 1,
       });
 
+      // 非表示にした記事は件数にも一覧にも入れない
+      expect(prismaMock.favorite.count).toHaveBeenCalledWith({
+        where: { userId: 'test-user-id', article: { isHidden: false } },
+      });
       expect(prismaMock.favorite.findMany).toHaveBeenCalledWith({
-        where: { userId: 'test-user-id' },
+        where: { userId: 'test-user-id', article: { isHidden: false } },
         include: {
           article: {
             select: {
@@ -201,6 +205,53 @@ describe('/api/favorites', () => {
           take: 10,
         })
       );
+    });
+
+    it.each([
+      ['page=0', 'page=0&limit=10', { skip: 0, take: 10 }],
+      ['数字でない page', 'page=abc', { skip: 0, take: 20 }],
+      ['limit の上限（100）を超える', 'limit=100000', { skip: 0, take: 100 }],
+      ['limit=0', 'limit=0', { skip: 0, take: 20 }],
+      // skip が Infinity や整数の範囲を超えないよう、page も上限（10000）で切る
+      ['とても大きい page', `page=${'9'.repeat(30)}`, { skip: 9999 * 20, take: 20 }],
+    ])('%s は 500 にせず範囲内に丸める', async (_label, query, expected) => {
+      prismaMock.favorite.findMany.mockResolvedValue([]);
+      prismaMock.favorite.count.mockResolvedValue(0);
+
+      const response = await GET(
+        new NextRequest(`http://localhost/api/favorites?${query}`)
+      );
+
+      expect(response.status).toBe(200);
+      expect(prismaMock.favorite.findMany).toHaveBeenCalledWith(
+        expect.objectContaining(expected)
+      );
+    });
+
+    it('includeRelations=true でも、本文と詳しい要約は読まない（画面が使う欄だけを取る）', async () => {
+      prismaMock.favorite.findMany.mockResolvedValue([]);
+      prismaMock.favorite.count.mockResolvedValue(0);
+
+      const response = await GET(
+        new NextRequest('http://localhost/api/favorites?includeRelations=true')
+      );
+
+      expect(response.status).toBe(200);
+      const { include } = prismaMock.favorite.findMany.mock.calls[0][0];
+      expect(include.article.include).toBeUndefined();
+      expect(include.article.select).toEqual({
+        id: true,
+        title: true,
+        translatedTitle: true,
+        url: true,
+        summary: true,
+        publishedAt: true,
+        thumbnail: true,
+        contentLength: true,
+        qualityScore: true,
+        source: { select: { id: true, name: true } },
+        tags: { select: { id: true, name: true } },
+      });
     });
 
     it('未認証の場合401を返す', async () => {

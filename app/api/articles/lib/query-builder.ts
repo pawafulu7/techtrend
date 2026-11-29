@@ -11,6 +11,7 @@ import { enabledSourceWhere } from '@/lib/database/enabled-source-filter';
 import { MetricsCollector, withCacheTiming } from '@/lib/metrics/performance';
 import logger from '@/lib/logger';
 import { getPeriodCutoffDate } from '@/lib/personalization/period';
+import { parseSourcesParam } from './sources-param';
 import {
   ALLOWED_SELECTABLE_FIELDS,
   type ArticleWhereInput,
@@ -198,55 +199,47 @@ export class ArticleWhereClauseBuilder {
     sourceId: string | undefined
   ): Promise<{ builder: ArticleWhereClauseBuilder; emptyResult: boolean }> {
     if (sources) {
-      // Normalize sources for case-insensitive comparison
-      const normalized = sources.trim().toLowerCase();
+      // キャッシュのキーと同じ読み方にする（sources-param.ts。食い違うと結果の違う要求が同じキーに入る）
+      const parsed = parseSourcesParam(sources);
 
-      if (normalized === 'none') {
+      if (parsed.kind === 'none') {
         this.where.sourceId = { in: [] };
         return { builder: this, emptyResult: true };
       }
 
-      // 'all' means no source filtering - return all enabled sources
-      if (normalized === 'all') {
-        // enabled filter already applied in the constructor
+      // 'all' と空の要素だけの値（`,`）は絞り込まない（有効なソースの条件はコンストラクタで付けている）
+      if (parsed.kind === 'all') {
         return { builder: this, emptyResult: false };
       }
 
-      // Special values checked against normalized, but preserve original case for IDs
-      const sourceList = sources
-        .trim()
-        .split(',')
-        .map((s) => s.trim().toLowerCase())
-        .filter(Boolean);
+      const sourceList = parsed.identifiers;
 
-      if (sourceList.length > 0) {
-        // In unit tests, treat tokens as IDs directly
-        const isTestEnv =
-          process.env.NODE_ENV === 'test' || !!process.env.JEST_WORKER_ID;
+      // In unit tests, treat tokens as IDs directly
+      const isTestEnv =
+        process.env.NODE_ENV === 'test' || !!process.env.JEST_WORKER_ID;
 
-        if (isTestEnv) {
-          this.where.sourceId = { in: sourceList };
-        } else {
-          let finalIds: string[];
-          try {
-            finalIds = await withCacheTiming(
-              this.metrics,
-              () => sourceCache.resolveSourceIds(sourceList),
-              'cache_source_resolution'
-            );
-          } catch (error) {
-            logger.error(
-              `Failed to resolve source IDs: ${error instanceof Error ? error.message : 'Unknown error'}`
-            );
-            finalIds = sourceList;
-          }
-
-          if (finalIds.length === 0) {
-            return { builder: this, emptyResult: true };
-          }
-
-          this.where.sourceId = { in: finalIds };
+      if (isTestEnv) {
+        this.where.sourceId = { in: sourceList };
+      } else {
+        let finalIds: string[];
+        try {
+          finalIds = await withCacheTiming(
+            this.metrics,
+            () => sourceCache.resolveSourceIds(sourceList),
+            'cache_source_resolution'
+          );
+        } catch (error) {
+          logger.error(
+            `Failed to resolve source IDs: ${error instanceof Error ? error.message : 'Unknown error'}`
+          );
+          finalIds = sourceList;
         }
+
+        if (finalIds.length === 0) {
+          return { builder: this, emptyResult: true };
+        }
+
+        this.where.sourceId = { in: finalIds };
       }
     } else if (sourceId) {
       this.where.sourceId = sourceId;

@@ -9,6 +9,22 @@ import {
 import { withCSRFProtection } from '@/lib/middleware/csrf-protection';
 import { withRateLimit } from '@/lib/middleware/with-rate-limit';
 import { handlePrismaError } from '@/lib/utils/prisma-error-handler';
+import { parsePageParams } from '@/lib/pagination/page-params';
+
+/**
+ * 履歴の画面が使う欄（lib/history/article-views-schema.ts の ArticleViewSchema が残す欄）。本文（content）と
+ * 詳しい要約は読まない。画面は本文の文字数（contentLength の列）しか使わず、本文ごと返すと 100 件の応答が
+ * 本文の分だけ大きくなる
+ */
+const listArticleFields = {
+  id: true,
+  title: true,
+  translatedTitle: true,
+  url: true,
+  summary: true,
+  publishedAt: true,
+  contentLength: true,
+} as const;
 
 // GET: ユーザーの閲覧履歴を取得
 async function getHandler(
@@ -17,9 +33,7 @@ async function getHandler(
 ) {
   try {
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '20');
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = parsePageParams(searchParams);
     const includeRelations = searchParams.get('includeRelations') === 'true';
     const lightweight = searchParams.get('lightweight') === 'true';
 
@@ -47,13 +61,19 @@ async function getHandler(
         }
       : includeRelations
         ? {
-            include: {
-              source: true,
-              tags: true,
+            select: {
+              ...listArticleFields,
+              source: {
+                select: { id: true, name: true },
+              },
+              tags: {
+                select: { id: true, name: true },
+              },
             },
           }
         : {
-            include: {
+            select: {
+              ...listArticleFields,
               source: {
                 select: {
                   id: true,
@@ -65,23 +85,19 @@ async function getHandler(
             },
           };
 
-    // Execute count and findMany in transaction for consistency
+    // 90日以内の履歴だけ。非表示にした記事は出さない（記事の取得 GET /api/articles/[id] は 404 にしている）。
+    // 無効なソースの記事は、本人の履歴では残す（lib/database/enabled-source-filter.ts のユーザーの決定）
+    const where = {
+      userId: context.validatedUser.id,
+      viewedAt: { gte: ninetyDaysAgo },
+      article: { isHidden: false },
+    };
+
+    // 件数と一覧を 1 回の往復で取る（READ COMMITTED なので、同じ時点の結果になるとは限らない）
     const [total, views] = await prisma.$transaction([
-      prisma.articleView.count({
-        where: {
-          userId: context.validatedUser.id,
-          viewedAt: {
-            gte: ninetyDaysAgo, // カウントも90日以内のみ
-          },
-        },
-      }),
+      prisma.articleView.count({ where }),
       prisma.articleView.findMany({
-        where: {
-          userId: context.validatedUser.id,
-          viewedAt: {
-            gte: ninetyDaysAgo, // 90日以内の履歴のみ取得
-          },
-        },
+        where,
         include: {
           article: articleSelect,
         },
@@ -185,12 +201,13 @@ async function postHandler(
 
     const { articleId } = parsed.data;
 
-    // 記事の存在確認
+    // 記事の存在確認。非表示の記事は無いものとして扱う（履歴の一覧にも出さない）
     const article = await prisma.article.findUnique({
       where: { id: articleId },
+      select: { id: true, isHidden: true },
     });
 
-    if (!article) {
+    if (!article || article.isHidden) {
       return NextResponse.json({ error: 'Article not found' }, { status: 404 });
     }
 

@@ -23,11 +23,15 @@ import { getGeminiBaseUrl } from './gemini-config';
  *   base URL を共有設定（GEMINI_BASE_URL）に揃える
  * - httpOptions.retryOptions は渡さない。SDK は渡したときだけ再試行するので、
  *   再試行の有無と回数は呼び出し側だけが決める
+ * - API の版は v1beta に固定する。SDK 3 から既定が v1 になり、指定しないと環境変数
+ *   GOOGLE_GENAI_API_VERSION か v1 に送る。要約などの主経路（gemini-config.ts の URL）と同じ v1beta にそろえ、
+ *   v1 に無いモデルや機能の違いで、経路によって結果が変わらないようにする
  */
 export function createGeminiClient(apiKey: string): GoogleGenAI {
   return new GoogleGenAI({
     apiKey,
     vertexai: false,
+    apiVersion: 'v1beta',
     httpOptions: { baseUrl: getGeminiBaseUrl() },
   });
 }
@@ -107,8 +111,7 @@ export class GeminiBlockedResponseError extends Error {
   constructor(message: string, reason?: string) {
     super(message);
     this.name = 'GeminiBlockedResponseError';
-    this.code =
-      reason && /^[A-Z0-9_]{1,32}$/.test(reason) ? reason : undefined;
+    this.code = reason && /^[A-Z0-9_]{1,32}$/.test(reason) ? reason : undefined;
   }
 }
 

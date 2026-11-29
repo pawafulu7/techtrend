@@ -224,6 +224,44 @@ describe('/api/articles/list', () => {
     );
   });
 
+  // 既読・未読の件数は利用者が記事を読むたびに変わる。キャッシュすると、既読にした後も古い件数が返る
+  it('既読・未読の絞り込みでは、件数のキャッシュを通さずに数える', async () => {
+    const { getSession } = jest.requireMock('@/lib/auth/get-session');
+    getSession.mockResolvedValueOnce({ user: { id: 'user-1' } });
+    mockPrisma.article.count = jest.fn().mockResolvedValue(3);
+    mockPrisma.article.findMany = jest.fn().mockResolvedValue([]);
+    mockGenerateCacheKey.mockClear();
+
+    const response = await GET(
+      new NextRequest(
+        'http://localhost:3000/api/articles/list?readFilter=unread&page=2'
+      )
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockPrisma.article.count).toHaveBeenCalledTimes(1);
+    expect(
+      mockGenerateCacheKey.mock.calls.some(([base]) => base === 'articles:count')
+    ).toBe(false);
+  });
+
+  it('とても大きい page は 500 にせず上限（10000）で切る', async () => {
+    mockPrisma.article.count = jest.fn().mockResolvedValue(0);
+    mockPrisma.article.findMany = jest.fn().mockResolvedValue([]);
+
+    // skip が 2^63 を超えると Prisma が例外を投げ、2^32 を超えると OFFSET が余りになる
+    const request = new NextRequest(
+      `http://localhost:3000/api/articles/list?page=${'9'.repeat(30)}`
+    );
+
+    const response = await GET(request);
+
+    expect(response.status).toBe(200);
+    expect(mockPrisma.article.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 9_999 * 20, take: 20 })
+    );
+  });
+
   it.each([
     ['tag', 'all'],
     ['tags', 'none'],
@@ -450,6 +488,48 @@ describe('/api/articles/list', () => {
       });
     }
   );
+
+  it('利用者が送った total では総件数・ページ数を変えない（応答は全員共通のキャッシュに入るため）', async () => {
+    mockPrisma.article.count = jest.fn().mockResolvedValue(100);
+    mockPrisma.article.findMany = jest.fn().mockResolvedValue(mockArticles);
+
+    // 正しい総件数は 100（5 ページ）。20 と送られても、2 ページ目で一覧を終わらせない
+    const response = await GET(
+      new NextRequest(
+        'http://localhost:3000/api/articles/list?page=2&limit=20&total=20'
+      )
+    );
+    const data = await response.json();
+
+    expect(response.status).toBe(200);
+    expect(mockPrisma.article.count).toHaveBeenCalled();
+    expect(data.data.total).toBe(100);
+    expect(data.data.totalPages).toBe(5);
+  });
+
+  it('ソース ID の大文字小文字は、検索の条件とキャッシュのキーで同じに扱う', async () => {
+    mockPrisma.article.count = jest.fn().mockResolvedValue(0);
+    mockPrisma.article.findMany = jest.fn().mockResolvedValue([]);
+
+    await GET(
+      new NextRequest(
+        'http://localhost:3000/api/articles/list?sources=Source1&excludeSources=Paper_A'
+      )
+    );
+
+    // 条件は送られた ID のまま照合する
+    const { where } = (mockPrisma.article.findMany as jest.Mock).mock
+      .calls[0][0];
+    expect(where.sourceId).toEqual({ in: ['Source1'], notIn: ['Paper_A'] });
+    // キーも同じ ID にする（小文字にすると、正しい要求の source1 と同じキーに 0 件の結果が入る）
+    const listKeyCall = mockGenerateCacheKey.mock.calls.find(
+      ([base]) => base === 'articles:lightweight'
+    );
+    expect(listKeyCall?.[1]?.params).toMatchObject({
+      sources: 'ids:["Source1"]',
+      excludeSources: 'ids:["Paper_A"]',
+    });
+  });
 
   it('should handle articles from specific sources correctly', async () => {
     // Arrange - Speaker Deckの記事をテスト

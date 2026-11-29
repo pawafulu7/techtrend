@@ -259,7 +259,7 @@ describe('useInfiniteArticles', () => {
       expect(infiniteArticlesQueryKeys(queryClient)).toHaveLength(1);
     });
 
-    it('次のページは、先読みしたページの総件数を送って取る', async () => {
+    it('次のページは、総件数を送らずに取る（総件数はサーバーが数える）', async () => {
       const queryClient = createTestQueryClient();
       seedServerPage(queryClient);
 
@@ -276,12 +276,13 @@ describe('useInfiniteArticles', () => {
       const url = new URL(articleListUrls()[0], 'http://localhost');
       expect(url.pathname).toBe('/api/articles/list');
       expect(url.searchParams.get('page')).toBe('2');
-      expect(url.searchParams.get('total')).toBe('45');
+      // 送った総件数で作った応答が、利用者を区別しない一覧のキャッシュに入らないように、送らない
+      expect(url.searchParams.has('total')).toBe(false);
     });
 
-    it('手動更新で総件数が増えたら、2ページ目に新しい総件数を送る（増えた分を読めるように）', async () => {
-      // 手動更新は全ページを順に取り直し、全部そろってからキャッシュを書き換える。その間のキャッシュの
-      // 総件数は更新前のままなので、それを送るとサーバーが更新前のページ数で返し、続きを読めなくなる
+    it('手動更新で総件数が増えたら、続きのページを読める（総件数は送らない）', async () => {
+      // 手動更新は全ページを順に取り直し、全部そろってからキャッシュを書き換える。
+      // 総件数はサーバーが数えるので、取り直した応答の総件数で続きの有無が決まる
       const queryClient = createTestQueryClient();
       seedServerPage(queryClient);
       let total = 45;
@@ -312,7 +313,8 @@ describe('useInfiniteArticles', () => {
       const page2 = articleListUrls()
         .map((url) => new URL(url, 'http://localhost'))
         .find((url) => url.searchParams.get('page') === '2');
-      expect(page2?.searchParams.get('total')).toBe('65');
+      expect(page2).toBeDefined();
+      expect(page2?.searchParams.has('total')).toBe(false);
       expect(result.current.hasNextPage).toBe(true);
     });
   });

@@ -61,12 +61,13 @@ async function postHandler(
     const { validatedUser } = context;
     const { articleId } = await context.params;
 
-    // 記事の存在確認
+    // 記事の存在確認。非表示の記事は無いものとして扱う（お気に入りの一覧にも出さない）
     const article = await prisma.article.findUnique({
       where: { id: articleId },
+      select: { id: true, isHidden: true },
     });
 
-    if (!article) {
+    if (!article || article.isHidden) {
       return NextResponse.json({ error: 'Article not found' }, { status: 404 });
     }
 

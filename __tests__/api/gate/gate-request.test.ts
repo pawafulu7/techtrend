@@ -581,4 +581,16 @@ describe('POST /api/gate/request', () => {
     expect(await last!.text()).toContain('送信の回数が多すぎます。');
     expect(prismaMock.gateAccessRequest.create).toHaveBeenCalledTimes(10);
   });
+
+  it('does not count posts without the signed cookie toward the per-IP limit (they cannot use up a shared IP)', async () => {
+    // 同じ IP（会社や携帯回線の NAT）から、Cookie を持たない送信が上限を超えて届いても
+    for (let i = 0; i < 11; i++) {
+      const anonymous = await post({ cookie: null, note: 'x', ip: '198.51.100.88' });
+      expect(await anonymous.text()).toContain('申請の手続きが切れました。');
+    }
+    // 本物の申請者の送信は通る
+    const response = await post({ note: 'x', ip: '198.51.100.88' });
+    expect(response.status).toBe(200);
+    expect(prismaMock.gateAccessRequest.create).toHaveBeenCalledTimes(1);
+  });
 });

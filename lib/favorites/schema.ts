@@ -32,7 +32,8 @@ export const FavoriteArticleSchema = z.object({
       })
     )
     .optional(),
-  contentLength: z.number().optional(),
+  // 本文を取れなかった記事（Hacker News のリンク先など）では NULL（DB のトリガーが CHAR_LENGTH(content) を入れる）
+  contentLength: z.number().nullable().optional(),
   content: z.string().nullable().optional(),
   favoriteId: z.string(), // Favorite.id: String @id @default(cuid())
   favoritedAt: z.string(), // Favorite.createdAt: DateTime

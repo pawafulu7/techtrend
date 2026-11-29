@@ -295,6 +295,12 @@ export function normalizeSearchForCacheKey(search: string | null): string {
 
 /**
  * Normalize sources string for cache key consistency
+ *
+ * ソース ID は大文字小文字を変えない。検索の条件（applySourceFilter）は送られた ID のまま DB と
+ * 大文字小文字を区別して照合するので、キーだけ小文字にすると、大文字で送った要求の結果（0 件など）が
+ * 正しい要求と同じキーに入ってしまう。そろえるのは、結果の変わらない空白・重複・順序だけ。
+ * ID の並びには `ids:` を付け、特別な値（sources=all・none）と同じキーにしない。条件は sources が
+ * ちょうど all・none のときだけ特別に扱い、sourceId=all や sources=all, は ID が all のソースに絞るため
  */
 export function normalizeSourcesForCacheKey(
   sources: string | null,
@@ -305,30 +311,30 @@ export function normalizeSourcesForCacheKey(
     if (trimmedLower === 'all' || trimmedLower === 'none') {
       return trimmedLower;
     }
-    const sourceIds = [
-      ...new Set(parseSourceIds(sources, null).map((id) => id.toLowerCase())),
-    ].sort();
-    return sourceIds.length > 0 ? sourceIds.join(',') : 'all';
+    return sourceIdsKey(parseSourceIds(sources, null), 'all');
   }
-  const sourceIds = parseSourceIds(null, sourceId).map((id) =>
-    id.toLowerCase()
-  );
-  return sourceIds.length > 0 ? sourceIds[0] : 'all';
+  return sourceIdsKey(parseSourceIds(null, sourceId), 'all');
 }
 
 /**
  * Normalize excludeSources string for cache key consistency
+ * （大文字小文字を変えない理由と `ids:` を付ける理由は normalizeSourcesForCacheKey と同じ）
  */
 export function normalizeExcludeSourcesForCacheKey(
   excludeSources: string | null
 ): string {
   if (!excludeSources) return 'none';
-  const ids = [
-    ...new Set(
-      parseSourceIds(excludeSources, null).map((id) => id.toLowerCase())
-    ),
-  ].sort();
-  return ids.length > 0 ? ids.join(',') : 'none';
+  return sourceIdsKey(parseSourceIds(excludeSources, null), 'none');
+}
+
+/**
+ * ID の並びのキー（重複を除いて並べる）。空なら絞り込まないときの値。
+ * 並びは JSON で書く。カンマでつなぐと、sourceId=a,b（ID が「a,b」の 1 件）と sources=a,b（a と b の 2 件）が
+ * 同じキーになり、前者の 0 件の結果が後者に返る
+ */
+function sourceIdsKey(ids: string[], whenEmpty: 'all' | 'none'): string {
+  const unique = [...new Set(ids)].sort();
+  return unique.length > 0 ? `ids:${JSON.stringify(unique)}` : whenEmpty;
 }
 
 /** Parameters for fetching total count with caching */
@@ -338,18 +344,21 @@ export interface CountParams extends ListFilterParams {
   normalizedExcludeSources: string;
   normalizedSearch: string;
   userId: string | undefined;
-  useCursor: boolean;
-  page: number;
-  limit: number;
-  totalParam: string | null;
 }
 
 /**
- * Fetch total count with caching and client-provided total optimization
+ * 総件数を件数のキャッシュから返し、無ければ数えて入れる。
+ * 利用者が送った総件数（以前の ?total=）は使わない。その件数で作った応答が、利用者を区別しない
+ * 一覧のキャッシュに入り、全員のページ数を変えてしまうため（小さい値なら無限スクロールが途中で止まる）
  */
 export async function fetchTotalCount(params: CountParams): Promise<number> {
   const isUserScopedCount =
     params.readFilter === 'read' || params.readFilter === 'unread';
+  // 既読・未読の件数は、利用者が記事を読むたびに変わる。キャッシュすると、既読にした後も古い件数が
+  // 返り、毎回取り直す記事の一覧と食い違う。キャッシュを通さずに数える（/api/articles の handlers/get.ts と同じ）
+  if (isUserScopedCount) {
+    return prisma.article.count({ where: { ...params.where } });
+  }
   const countCacheKey = countCache.generateCacheKey('articles:count', {
     params: {
       sources: params.normalizedSources,
@@ -370,17 +379,6 @@ export async function fetchTotalCount(params: CountParams): Promise<number> {
       includeOffTopic: params.includeOffTopic ? 'true' : 'false',
     },
   });
-
-  // Quick Win 2: Use client-provided total only for offset pagination page >1
-  if (!params.useCursor && params.page > 1 && params.totalParam) {
-    const parsedTotal = Number.parseInt(params.totalParam, 10);
-    if (
-      !Number.isNaN(parsedTotal) &&
-      parsedTotal >= (params.page - 1) * params.limit
-    ) {
-      return parsedTotal;
-    }
-  }
 
   let cachedCount: number | null = null;
   try {

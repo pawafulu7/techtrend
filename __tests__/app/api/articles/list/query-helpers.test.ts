@@ -48,6 +48,7 @@ jest.mock('@/lib/articles/article-category-normalizer', () => ({
 import {
   normalizeSearchForCacheKey,
   normalizeSourcesForCacheKey,
+  normalizeExcludeSourcesForCacheKey,
   buildWhereClause,
 } from '@/app/api/articles/list/query-helpers';
 import type { WhereClauseParams } from '@/app/api/articles/list/query-helpers';
@@ -81,18 +82,18 @@ describe('query-helpers', () => {
   describe('normalizeSourcesForCacheKey', () => {
     it('should trim spaces from individual source IDs', () => {
       const result = normalizeSourcesForCacheKey(' id1 , id2 ', null);
-      // スペースがtrimされてソートされた形になる
-      expect(result).toBe('id1,id2');
+      // スペースがtrimされてソートされた形になる（ID の並びには ids: を付け、JSON で書く）
+      expect(result).toBe('ids:["id1","id2"]');
     });
 
     it('should handle leading and trailing spaces in source string', () => {
       const result = normalizeSourcesForCacheKey('  source-a  ', null);
-      expect(result).toBe('source-a');
+      expect(result).toBe('ids:["source-a"]');
     });
 
     it('should sort source IDs for consistent cache key', () => {
       const result = normalizeSourcesForCacheKey('z-source , a-source , m-source', null);
-      expect(result).toBe('a-source,m-source,z-source');
+      expect(result).toBe('ids:["a-source","m-source","z-source"]');
     });
 
     it('should return "all" when sources is "all" (case insensitive, trimmed)', () => {
@@ -107,7 +108,9 @@ describe('query-helpers', () => {
     });
 
     it('should use sourceId when sources is null', () => {
-      expect(normalizeSourcesForCacheKey(null, 'source-123')).toBe('source-123');
+      expect(normalizeSourcesForCacheKey(null, 'source-123')).toBe(
+        'ids:["source-123"]'
+      );
     });
 
     it('should return "all" when both sources and sourceId are null', () => {
@@ -117,7 +120,41 @@ describe('query-helpers', () => {
     it('should filter out empty segments after trimming', () => {
       // カンマのみや空のセグメントはフィルタされる
       const result = normalizeSourcesForCacheKey('id1,,id2, ,id3', null);
-      expect(result).toBe('id1,id2,id3');
+      expect(result).toBe('ids:["id1","id2","id3"]');
+    });
+
+    // 条件は sources がちょうど all・none のときだけ特別に扱い、sourceId=all や sources=all, は ID が all の
+    // ソースに絞る（0 件）。その結果が、絞り込まない一覧（all）と同じキーに入らないこと
+    it('ID が all・none の指定は、特別な値の all・none と別のキーにする', () => {
+      expect(normalizeSourcesForCacheKey(null, 'all')).toBe('ids:["all"]');
+      expect(normalizeSourcesForCacheKey('all,', null)).toBe('ids:["all"]');
+      expect(normalizeSourcesForCacheKey(null, 'none')).toBe('ids:["none"]');
+      expect(normalizeSourcesForCacheKey('all', null)).toBe('all');
+    });
+
+    // sourceId は 1 件の ID として照合する（カンマで分けない）。sources=a,b（a と b の 2 件）と同じキーに
+    // すると、sourceId=a,b の 0 件の結果が sources=a,b の要求に返る
+    it('ID が「a,b」の 1 件と、a と b の 2 件を別のキーにする', () => {
+      expect(normalizeSourcesForCacheKey(null, 'a,b')).toBe('ids:["a,b"]');
+      expect(normalizeSourcesForCacheKey('a,b', null)).toBe('ids:["a","b"]');
+      expect(normalizeSourcesForCacheKey('b, a ,a', null)).toBe(
+        normalizeSourcesForCacheKey('a,b', null)
+      );
+    });
+
+    it('ソース ID の大文字小文字は変えない（条件は送られた ID のまま照合する）', () => {
+      expect(normalizeSourcesForCacheKey('Source1, source1', null)).toBe(
+        'ids:["Source1","source1"]'
+      );
+    });
+  });
+
+  describe('normalizeExcludeSourcesForCacheKey', () => {
+    it('除くソースが無ければ none、あれば ids: を付けた並び', () => {
+      expect(normalizeExcludeSourcesForCacheKey(null)).toBe('none');
+      expect(normalizeExcludeSourcesForCacheKey(' , ')).toBe('none');
+      expect(normalizeExcludeSourcesForCacheKey('b,a,a')).toBe('ids:["a","b"]');
+      expect(normalizeExcludeSourcesForCacheKey('none')).toBe('ids:["none"]');
     });
   });
 

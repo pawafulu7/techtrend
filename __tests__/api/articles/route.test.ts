@@ -407,6 +407,24 @@ describe('/api/articles', () => {
       expect(data.data.limit).toBeLessThanOrEqual(100);
     });
 
+    it('とても大きい page は 500 にせず上限（10000）で切る', async () => {
+      prismaMock.article.findMany.mockResolvedValue([]);
+      prismaMock.article.count.mockResolvedValue(0);
+
+      // skip が 2^63 を超えると Prisma が例外を投げ、2^32 を超えると OFFSET が余りになる
+      const request = createMockNextRequest(
+        `http://localhost:3000/api/articles?page=${'9'.repeat(30)}`
+      );
+      const response = await GET(request);
+      const data = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(data.data.page).toBe(10_000);
+      expect(prismaMock.article.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 9_999 * 20, take: 20 })
+      );
+    });
+
 
     it('filters by date range', async () => {
       prismaMock.article.findMany.mockResolvedValue([mockArticles[0]]);

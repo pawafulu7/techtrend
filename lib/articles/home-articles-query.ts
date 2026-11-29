@@ -11,6 +11,7 @@
  */
 
 import type { HomePersonalization } from '@/lib/personalization/preferences-state';
+import { MAX_PAGE } from '@/lib/pagination/page-params';
 import {
   isPaperSourceId,
   withoutPaperSourceIds,
@@ -152,10 +153,21 @@ export function infiniteArticlesQueryKey(normalizedFilters: ArticleFilters) {
   return ['infinite-articles', JSON.stringify(normalizedFilters)] as const;
 }
 
+/**
+ * 一覧 API の応答（{ data: { page, totalPages } }）から次に取るページ。最後のページなら undefined。
+ * ホームとリーダーの無限スクロールと、サーバーの先読みの getNextPageParam に同じものを渡す
+ * （TanStack Query 5.108 から先読みでも必須。キャッシュに古いページが 2 つ以上あると、取り直しに使われる）
+ */
+export function nextArticlesPageParam(lastPage: {
+  data: { page: number; totalPages: number };
+}): number | undefined {
+  const { page, totalPages } = lastPage.data;
+  // API は page を MAX_PAGE で切る。その先を求めると同じページが返り続けるので、そこで止める
+  return page < Math.min(totalPages, MAX_PAGE) ? page + 1 : undefined;
+}
+
 export interface ArticlesRequestOptions {
   page: number;
-  /** 前のページで得た総件数（page > 1 で COUNT を省くため） */
-  total?: number;
   /** モバイル・低速回線向けの軽量モード */
   lightweight?: boolean;
 }
@@ -166,7 +178,7 @@ export interface ArticlesRequestOptions {
  */
 export function buildArticlesRequest(
   normalizedFilters: ArticleFilters,
-  { page, total, lightweight }: ArticlesRequestOptions
+  { page, lightweight }: ArticlesRequestOptions
 ): {
   endpoint: '/api/articles' | '/api/articles/list';
   searchParams: URLSearchParams;
@@ -181,11 +193,6 @@ export function buildArticlesRequest(
 
   searchParams.set('page', String(page));
   searchParams.set('limit', String(ARTICLES_PAGE_LIMIT));
-
-  // page > 1の場合、前回のレスポンスから総件数を送信（COUNTクエリスキップ用）
-  if (page > 1 && total) {
-    searchParams.set('total', String(total));
-  }
 
   if (lightweight) {
     searchParams.set('lightweight', 'true');

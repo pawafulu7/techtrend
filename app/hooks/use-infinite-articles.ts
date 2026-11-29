@@ -4,6 +4,7 @@ import {
   replaceEqualDeep,
   keepPreviousData,
   InfiniteData,
+  type QueryKey,
 } from '@tanstack/react-query';
 import {
   SITE_GATE_REOPEN_MESSAGE,
@@ -21,6 +22,7 @@ import {
   buildArticlesRequest,
   infiniteArticlesQueryKey,
   isMobileUserAgent,
+  nextArticlesPageParam,
   normalizeArticleFilters,
   type ArticleFilters,
 } from '@/lib/articles/home-articles-query';
@@ -48,6 +50,11 @@ export interface ArticlesResponse {
 
 type InfiniteArticlesData = InfiniteData<ArticlesResponse, number>;
 
+/** 回線の種類（Network Information API。Chromium 系にだけあり、lib.dom の型に無い） */
+type NavigatorWithConnection = Navigator & {
+  connection?: { effectiveType?: string };
+};
+
 export function useInfiniteArticles(
   filters: ArticleFilters,
   options?: {
@@ -70,9 +77,6 @@ export function useInfiniteArticles(
   const prevFilterKeyRef = useRef<string>('');
   // 前回の debounce の発火の後に離れた条件（発火時にまとめて消す。今の条件は含まない）
   const leftFilterKeysRef = useRef<Set<string>>(new Set());
-  // 条件ごとに、最後に受け取った総件数（page > 1 の要求に送り、COUNT を省く）。条件ごとに分けるのは、
-  // 一覧の部品は条件を変えても作り直さないので、前の条件の遅れた応答が今の条件の値を上書きしないようにするため
-  const totalCountsRef = useRef<Map<string, number>>(new Map());
   // Track last favorite update per article to handle race conditions
   // （時刻は古いイベントの無視に、値は取り直しの応答より新しい変更の反映に使う）
   const lastFavoriteUpdateRef = useRef<
@@ -122,7 +126,6 @@ export function useInfiniteArticles(
       queryClient.removeQueries({
         queryKey: ['infinite-articles', leftFilterKey],
       });
-      totalCountsRef.current.delete(leftFilterKey);
     }
     leftFilterKeysRef.current.clear();
   }, [queryClient]);
@@ -151,9 +154,6 @@ export function useInfiniteArticles(
     leftFilterKeysRef.current.delete(filterKey);
     prevFilterKeyRef.current = filterKey;
     handleFilterChange();
-
-    // フィルター変更時に総件数をリセット（新しいフィルターでは再計算が必要）
-    totalCountsRef.current.delete(filterKey);
 
     // 条件の変更では、次の effect が debounce を予約し直す
     return () => {
@@ -369,7 +369,7 @@ export function useInfiniteArticles(
 
   // 関数を固定する（描画のたびに新しい関数を渡すと、前の一覧の結果を使い回せず、毎回組み立て直す）
   const keepPreviousForSameUser = useCallback(
-    (previousData: InfiniteData<ArticlesResponse> | undefined) =>
+    (previousData: InfiniteArticlesData | undefined) =>
       // 両方のユーザーが確定していて同じときだけ残す。判定中（undefined）も残さない（セッションを
       // 取り直す間は判定中に戻るので、その間に条件を変えると前のユーザーの一覧が出てしまう）
       dataPrincipalRef.current !== undefined &&
@@ -380,34 +380,30 @@ export function useInfiniteArticles(
     [principal]
   );
 
-  const infiniteQuery = useInfiniteQuery<ArticlesResponse, Error>({
+  const infiniteQuery = useInfiniteQuery<
+    ArticlesResponse,
+    Error,
+    InfiniteArticlesData,
+    QueryKey,
+    number
+  >({
     queryKey,
     structuralSharing: shareWithNewerFavorites,
     queryFn: async ({ pageParam, signal }) => {
-      const currentPage = (pageParam as number) || 1;
-
-      // page > 1 では総件数を送って COUNT を省く。この条件で最後に受け取った総件数を先に使う。
-      // キャッシュの1ページ目は後に回す。手動更新は全ページを順に取り直し、全部そろってからキャッシュを
-      // 書き換えるので、その間のキャッシュは更新前の総件数のまま（増えた分を読めなくなる）。
-      // サーバーで先読みしたページやキャッシュから戻ったページは queryFn を通らないので、そのときは
-      // キャッシュの1ページ目の総件数を使う
-      const total =
-        totalCountsRef.current.get(filterKey) ??
-        queryClient.getQueryData<InfiniteArticlesData>(queryKey)?.pages[0]?.data
-          .total;
+      const currentPage = pageParam || 1;
 
       // パフォーマンス最適化: デフォルトで軽量モード
       // モバイルまたは低速接続では lightweight=true を使用
       const isMobile = isMobileUserAgent(navigator.userAgent);
+      const effectiveType = (navigator as NavigatorWithConnection).connection
+        ?.effectiveType;
       const isSlowConnection =
-        (navigator as any).connection?.effectiveType === 'slow-2g' ||
-        (navigator as any).connection?.effectiveType === '2g';
+        effectiveType === 'slow-2g' || effectiveType === '2g';
 
       const { endpoint, searchParams } = buildArticlesRequest(
         normalizedFilters,
         {
           page: currentPage,
-          total,
           lightweight: isMobile || isSlowConnection,
         }
       );
@@ -447,21 +443,12 @@ export function useInfiniteArticles(
 
       const data = await response.json();
 
-      // Debug log removed
-
-      // 総件数をこの条件の値として保存（次ページ取得時のCOUNTクエリスキップ用）
-      if (typeof data?.data?.total === 'number') {
-        totalCountsRef.current.set(filterKey, data.data.total);
-      }
-
       // dataUpdatedAt はお気に入りの反映（setQueryData）でも進むため、取得時刻は
       // ページ自体に持たせる
       return { ...data, fetchedAt: Date.now(), requestedAt };
     },
-    getNextPageParam: (lastPage) => {
-      const { page, totalPages } = lastPage.data;
-      return page < totalPages ? page + 1 : undefined;
-    },
+    // サーバーの先読み（prefetch-home-articles.ts）と同じ関数
+    getNextPageParam: nextArticlesPageParam,
     initialPageParam: 1,
     // mount / focus / reconnect / interval の自動再取得はすべて無効にしている
     // （一覧は cron でしか変わらない、という判断に基づく意図的なトレードオフ）。

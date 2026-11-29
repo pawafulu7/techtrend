@@ -15,6 +15,7 @@ import {
   readerListQueryKey,
   toReaderDetailArticle,
 } from '@/lib/articles/reader-articles-query';
+import { nextArticlesPageParam } from '@/lib/articles/home-articles-query';
 import type { HomePersonalization } from '@/lib/personalization/preferences-state';
 import { useInitialPersonalization } from '@/app/hooks/use-initial-personalization';
 import { ReadTracker } from '@/app/components/article/read-tracker';
@@ -208,10 +209,8 @@ function ReaderClientInner({
     queryFn: ({ pageParam }) => fetchArticleList(pageParam, filterParams),
     enabled: listEnabled,
     initialPageParam: 1,
-    getNextPageParam: (lastPage) => {
-      const { page, totalPages } = lastPage.data;
-      return page < totalPages ? page + 1 : undefined;
-    },
+    // サーバーの先読み（_data/prefetch-reader-articles.ts）と同じ関数
+    getNextPageParam: nextArticlesPageParam,
     staleTime: 2 * 60 * 1000,
   });
 

@@ -121,7 +121,8 @@ describe('useReadStatus', () => {
       `${STORAGE_KEY_PREFIX}:user-1`,
       JSON.stringify(['stored-1'])
     );
-    mockServerReadStatus(['a1', 'a2'], 7);
+    // ID を指定しない取得では、API は未読の件数だけを返す（既読の ID は空）
+    mockServerReadStatus([], 7);
 
     const { result } = renderHook(() => useReadStatus(), {
       wrapper: createWrapper(createTestQueryClient()),
@@ -133,8 +134,11 @@ describe('useReadStatus', () => {
     await waitFor(() => {
       expect(result.current.unreadCount).toBe(7);
     });
-    expect(result.current.isRead('a1')).toBe(true);
-    expect(result.current.isRead('a2')).toBe(true);
+    // 端末に残した既読は、空の一覧で消さない
+    expect(result.current.isRead('stored-1')).toBe(true);
+    expect(
+      JSON.parse(localStorage.getItem(`${STORAGE_KEY_PREFIX}:user-1`) ?? '[]')
+    ).toEqual(['stored-1']);
   });
 
   it('セッションの isPending が false→true→false と揺れても同一クエリのままで再取得しない（タブ復帰ごとに既読が再取得される回帰を防ぐ）', async () => {

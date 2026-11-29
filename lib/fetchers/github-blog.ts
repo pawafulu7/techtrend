@@ -8,6 +8,7 @@ import { extractContent } from '@/lib/fetchers/content-extractor';
 import { ContentEnricherFactory } from '@/lib/enrichers';
 import { normalizeTagInput } from '@/lib/tags/tag-input-normalizer';
 import logger from '@/lib/logger';
+import { hasWord } from './keyword-match';
 
 interface GitHubBlogItem {
   title?: string;
@@ -196,7 +197,8 @@ export class GitHubBlogFetcher extends BaseFetcher {
           tags.add('OSS');
         }
         if (
-          normalizedCategory.includes('ai') ||
+          // ai は語として（部分一致だと Maintainers などに当たる。keyword-match.ts）
+          hasWord(normalizedCategory, 'ai') ||
           normalizedCategory.includes('copilot')
         ) {
           tags.add('AI');

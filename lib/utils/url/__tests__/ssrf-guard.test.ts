@@ -27,7 +27,10 @@ describe('assertPublicHttpUrl', () => {
     });
 
     it('公開IPv6に解決される通常のドメインは許可される', async () => {
-      mockLookup.mockResolvedValue([{ address: '2001:db8::1', family: 6 }]);
+      // 2001:db8::/32 は文書用で、公開の宛先ではない（拒否の側の表にある）。実在の公開アドレスで確かめる
+      mockLookup.mockResolvedValue([
+        { address: '2606:4700:4700::1111', family: 6 },
+      ]);
 
       await expect(
         assertPublicHttpUrl('https://example.com/article')
@@ -46,7 +49,9 @@ describe('assertPublicHttpUrl', () => {
     });
 
     it('NAT64 で公開の IPv4 を埋め込んだアドレスは許可される（IPv6 だけのネットワーク）', async () => {
-      mockLookup.mockResolvedValue([{ address: '64:ff9b::808:808', family: 6 }]);
+      mockLookup.mockResolvedValue([
+        { address: '64:ff9b::808:808', family: 6 },
+      ]);
 
       await expect(
         assertPublicHttpUrl('https://example.com/article')
@@ -133,7 +138,21 @@ describe('assertPublicHttpUrl', () => {
       ['6to4 2002::/16（127.0.0.1 を埋め込む）', '2002:7f00:1::', 6],
       ['Teredo 2001::/32', '2001:0:4136:e378::1', 6],
       ['NAT64 で 127.0.0.1 を埋め込む', '64:ff9b::7f00:1', 6],
-      ['NAT64 で 169.254.169.254 を埋め込む（ドット表記）', '64:ff9b::169.254.169.254', 6],
+      [
+        'NAT64 で 169.254.169.254 を埋め込む（ドット表記）',
+        '64:ff9b::169.254.169.254',
+        6,
+      ],
+      ['IETF のプロトコル用 192.0.0.0/24', '192.0.0.170', 4],
+      ['IPv6 マルチキャスト ff00::/8', 'ff02::1', 6],
+      ['サイトローカル fec0::/10', 'fec0::1', 6],
+      ['文書用 2001:db8::/32', '2001:db8::1', 6],
+      [
+        'IPv4-translated ::ffff:0:0:0/96（10.0.0.1 を埋め込む）',
+        '::ffff:0:a00:1',
+        6,
+      ],
+      ['ネットワーク内部の NAT64 64:ff9b:1::/48', '64:ff9b:1::a00:1', 6],
     ])('%s に解決される場合は拒否される', async (_label, address, family) => {
       mockLookup.mockResolvedValue([{ address, family }]);
 

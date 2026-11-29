@@ -16,6 +16,7 @@ import {
   FavoritesFetchError,
   useInfiniteFavorites,
 } from '@/app/hooks/use-infinite-favorites';
+import { MAX_PAGE } from '@/lib/pagination/page-params';
 
 const FAVORITES_URL = '/api/favorites';
 
@@ -314,6 +315,10 @@ describe('useInfiniteFavorites: セッション切れ（401、issue #729）', ()
       expect(result.current.isFetchNextPageError).toBe(true);
     });
     expect(favoritesUrls()).toHaveLength(2);
+    // 2 ページ目に前のページの件数（total）を送らない（API は読まず、毎回数える）
+    expect(
+      new URL(favoritesUrls()[1], 'http://localhost').searchParams.has('total')
+    ).toBe(false);
     expect((result.current.error as FavoritesFetchError | null)?.status).toBe(
       401
     );
@@ -390,5 +395,38 @@ describe('useInfiniteFavorites: セッション切れ（401、issue #729）', ()
     });
     await flush();
     expect((result.current.error as FavoritesFetchError | null)?.siteGate).toBe(true);
+  });
+});
+
+describe('useInfiniteFavorites の次のページ', () => {
+  afterEach(() => {
+    mockFetch.mockReset();
+  });
+
+  // API は page を MAX_PAGE で切るので、その先を求めると同じページが返り続ける
+  it('総ページ数が上限を超えても、上限のページの先は取りに行かない', async () => {
+    mockFetch.mockReset();
+    mockFetch.mockResolvedValue({
+      ok: true,
+      status: 200,
+      json: () =>
+        Promise.resolve({
+          favorites: [],
+          pagination: {
+            page: MAX_PAGE,
+            limit: 20,
+            total: MAX_PAGE * 40,
+            totalPages: MAX_PAGE * 2,
+          },
+        }),
+    });
+    const { result } = renderHook(() => useInfiniteFavorites(), {
+      wrapper: createWrapper(createTestQueryClient()),
+    });
+
+    await waitFor(() => {
+      expect(result.current.isSuccess).toBe(true);
+    });
+    expect(result.current.hasNextPage).toBe(false);
   });
 });

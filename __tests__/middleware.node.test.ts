@@ -234,10 +234,12 @@ describe('middleware - security headers', () => {
     });
   });
 
-  // issue #687: /api/ は拡張子の除外から外し、拡張子付きのパスでも proxy を通す
+  // issue #687 は /api/ だけを拡張子の除外から外していた。拡張子で除外すると、/articles/abc.png のような
+  // 動的 route のページが入口（Google ログイン）もセキュリティヘッダも通らずに返るので、拡張子では除外しない
   describe('matcher', () => {
     // Next の matcher の扱い（path-to-regexp を通し、末尾に .json・.rsc などを足す）の近似。
-    // 実際の Next での挙動は開発サーバーへの curl で確かめた（issue #687 の実装レポート）
+    // 実際の Next での挙動は開発サーバーへの curl で確かめた（issue #687 の実装レポート。
+    // 拡張子の除外をやめた後も、/articles/x.png が入口へ 302 になり CSP が付くことを確かめた）
     const matcher = new RegExp(`^${config.matcher[0]}$`);
 
     it.each([
@@ -248,20 +250,26 @@ describe('middleware - security headers', () => {
       ['/'],
       // 画像最適化はゲートの中に置く（Issue #718）
       ['/_next/image'],
+      // 拡張子付きのページ・ファイルも入口を通す（public/ に入口の外から読むファイルは無い）
+      ['/foo.png'],
+      ['/articles/abc.png'],
+      ['/sources/abc.svg'],
+      ['/images/logo.svg'],
+      ['/fonts/a.woff2'],
+      // 除外は /_next/static/ の下と、ちょうど /favicon.ico だけ（似た名前のパスは入口を通す）
+      ['/favicon-ico'],
+      ['/favicon.icoX'],
+      ['/favicon.ico/x'],
+      ['/_next/staticfoo'],
     ])('%s は proxy を通る', (path) => {
       expect(matcher.test(path)).toBe(true);
     });
 
-    it.each([
-      ['/foo.png'],
-      // ページは拡張子付きなら今までどおり除外する（/api/ だけを外した）
-      ['/articles/abc.png'],
-      ['/images/logo.svg'],
-      ['/fonts/a.woff2'],
-      ['/_next/static/chunks/main.js'],
-      ['/favicon.ico'],
-    ])('%s は proxy を通らない（静的ファイル）', (path) => {
-      expect(matcher.test(path)).toBe(false);
-    });
+    it.each([['/_next/static/chunks/main.js'], ['/favicon.ico']])(
+      '%s は proxy を通らない（ビルドの静的ファイルと favicon）',
+      (path) => {
+        expect(matcher.test(path)).toBe(false);
+      }
+    );
   });
 });

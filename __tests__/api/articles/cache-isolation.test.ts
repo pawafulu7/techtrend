@@ -103,6 +103,60 @@ describe('/api/articles cache isolation', () => {
     });
   });
 
+  // ソースの絞り込みは、条件と同じ読み方でキーを作る（app/api/articles/lib/sources-param.ts）。
+  // `sources=all,` は ID が all のソースを探す要求で、絞り込み無しとは結果が違う。同じキーに入ると、
+  // その 0 件が sources を付けない要求（パーソナライズしたホーム）に出る
+  it.each([
+    'sources=all,',
+    'sources=ALL,,',
+    'sources=%20all%20,',
+    'sourceId=all',
+    'sourceId=none',
+  ])(
+    '%s の結果を、ソースを絞らない要求と同じキャッシュに入れない',
+    async (sourceQuery) => {
+      const items = [{ id: 'a1', title: 'Article', qualityScore: 80 }];
+      findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce(items as Awaited<ReturnType<typeof findMany>>);
+
+      expect((await request(sourceQuery)).items).toEqual([]);
+      expect((await request('')).items).toEqual(items);
+      expect(findMany).toHaveBeenCalledTimes(2);
+    }
+  );
+
+  it.each(['sources=all', 'sources=%20ALL%20', 'sources=,'])(
+    '%s は絞り込まないので、ソースを絞らない要求とキャッシュを共有する',
+    async (sourceQuery) => {
+      const items = [{ id: 'a1', title: 'Article', qualityScore: 80 }];
+      findMany.mockResolvedValue(
+        items as Awaited<ReturnType<typeof findMany>>
+      );
+
+      expect((await request(sourceQuery)).items).toEqual(items);
+      expect((await request('')).items).toEqual(items);
+      expect(findMany).toHaveBeenCalledTimes(1);
+      expect(findMany.mock.calls[0][0]?.where).not.toHaveProperty('sourceId');
+    }
+  );
+
+  it('sources があると sourceId は見ないので、sourceId だけの要求とはキャッシュを分ける', async () => {
+    const all = [{ id: 'a1', title: 'All sources', qualityScore: 80 }];
+    const one = [{ id: 'q1', title: 'One source', qualityScore: 80 }];
+    findMany
+      .mockResolvedValueOnce(all as Awaited<ReturnType<typeof findMany>>)
+      .mockResolvedValueOnce(one as Awaited<ReturnType<typeof findMany>>);
+
+    expect((await request('sources=all&sourceId=qiita')).items).toEqual(all);
+    expect((await request('sourceId=qiita')).items).toEqual(one);
+    expect((await request('')).items).toEqual(all);
+    expect(findMany).toHaveBeenCalledTimes(2);
+    expect(findMany.mock.calls[1][0]?.where).toMatchObject({
+      sourceId: 'qiita',
+    });
+  });
+
   it('separates counts when sortBy changes the field used for the date filter', async () => {
     findMany.mockResolvedValue([]);
     count.mockResolvedValueOnce(10).mockResolvedValueOnce(4);

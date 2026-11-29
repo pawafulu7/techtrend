@@ -64,6 +64,10 @@ describe('/api/articles/read-status', () => {
     // デフォルトのPrismaモック設定
     prismaMock.article = {
       count: jest.fn().mockResolvedValue(0),
+      // 既読の登録は記事の存在を確かめる（既定は表示中の記事）
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'article1', isHidden: false }),
     };
 
     prismaMock.articleView = {
@@ -87,42 +91,33 @@ describe('/api/articles/read-status', () => {
   });
 
   describe('GET', () => {
-    it('認証済みユーザーの既読記事IDリストを返す', async () => {
-      const mockReadArticles = [
-        { articleId: 'article1' },
-        { articleId: 'article2' },
-        { articleId: 'article3' },
-      ];
-
+    // 指定の無い要求（「すべて既読にする」）は未読の件数しか使わない。既読の ID を全件返すと、
+    // 一括既読のたびに増える既読の行を毎回送る
+    it.each([
+      ['articleIds なし', ''],
+      ['空の articleIds', '?articleIds='],
+    ])('%s は未読の件数だけを返し、既読の ID は読まない', async (_label, query) => {
       prismaMock.article.count.mockResolvedValue(5); // 未読数
-      prismaMock.articleView.findMany.mockResolvedValue(mockReadArticles);
 
       const request = new NextRequest(
-        'http://localhost/api/articles/read-status'
+        `http://localhost/api/articles/read-status${query}`
       );
       const response = await GET(request);
 
       expect(response.status).toBe(200);
       const data = await response.json();
 
-      expect(data.readArticleIds).toEqual(['article1', 'article2', 'article3']);
+      expect(data.readArticleIds).toEqual([]);
       expect(data.unreadCount).toBe(5);
-
-      expect(prismaMock.articleView.findMany).toHaveBeenCalledWith({
-        where: {
-          userId: 'test-user-id',
-          isRead: true,
-        },
-        select: {
-          articleId: true,
-        },
-      });
+      expect(prismaMock.articleView.findMany).not.toHaveBeenCalled();
 
       // 未読数は無効化したソースの記事を除く（issue #688。PUT の一括既読と同じ範囲）
       const unreadWhere = prismaMock.article.count.mock.calls[0][0].where;
       expect(unreadWhere.AND).toContainEqual({
         source: { is: { enabled: true } },
       });
+      // 非表示の記事も数えない（一覧に出ないので、数えると一覧の未読より多くなる）
+      expect(unreadWhere.isHidden).toBe(false);
     });
 
     it('特定の記事IDの既読状態を返す', async () => {
@@ -173,12 +168,12 @@ describe('/api/articles/read-status', () => {
       expect(prismaMock.articleView.findMany).not.toHaveBeenCalled();
     });
 
-    it('既読記事がない場合空の配列を返す', async () => {
+    it('指定した記事に既読が無い場合は空の配列を返す', async () => {
       prismaMock.article.count.mockResolvedValue(15);
       prismaMock.articleView.findMany.mockResolvedValue([]);
 
       const request = new NextRequest(
-        'http://localhost/api/articles/read-status'
+        'http://localhost/api/articles/read-status?articleIds=article1'
       );
       const response = await GET(request);
 
@@ -237,6 +232,28 @@ describe('/api/articles/read-status', () => {
           readAt: expect.any(Date),
         },
       });
+    });
+
+    // 閲覧の記録・お気に入りの登録と同じく、非表示の記事は無いものとして扱う（同じ ArticleView の行を書く）
+    it.each([
+      ['非表示の記事', { id: 'article1', isHidden: true }],
+      ['存在しない記事', null],
+    ])('%s は 404 を返し、既読を記録しない', async (_label, article) => {
+      prismaMock.article.findUnique.mockResolvedValue(article);
+
+      const response = await POST(
+        new NextRequest('http://localhost/api/articles/read-status', {
+          method: 'POST',
+          body: JSON.stringify({ articleId: 'article1' }),
+        })
+      );
+
+      expect(response.status).toBe(404);
+      expect(prismaMock.article.findUnique).toHaveBeenCalledWith({
+        where: { id: 'article1' },
+        select: { id: true, isHidden: true },
+      });
+      expect(prismaMock.articleView.upsert).not.toHaveBeenCalled();
     });
 
     it('articleIdが無い場合400を返す', async () => {
@@ -304,6 +321,10 @@ describe('/api/articles/read-status', () => {
       expect(
         sqlFragmentsOf(prismaMock.$executeRaw.mock.calls[0], { afterAnd: true })
       ).toContainEqual(expect.stringContaining(ENABLED_SOURCE_SQL));
+      // 非表示の記事は既読にしない（GET の未読数と同じ範囲）
+      expect(
+        (prismaMock.$executeRaw.mock.calls[0][0] as readonly string[]).join('')
+      ).toContain('a."isHidden" = false');
 
       // Redisキャッシュクリアの呼び出しを確認
       // モックではRedisサービスが存在し、clearPatternが呼ばれる

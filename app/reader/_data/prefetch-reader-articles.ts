@@ -35,6 +35,7 @@ import {
   readerListQueryKey,
   toReaderDetailArticle,
 } from '@/lib/articles/reader-articles-query';
+import { nextArticlesPageParam } from '@/lib/articles/home-articles-query';
 import {
   toHomePersonalization,
   type HomePersonalization,
@@ -77,7 +78,7 @@ class PrefetchError extends Error {
 /** 記事の本文を取ってキャッシュに置く。失敗したら置かない（クライアントが取る） */
 async function prefetchDetail(queryClient: QueryClient, id: string) {
   const detailKey = readerDetailQueryKey(id);
-  await queryClient.prefetchQuery({
+  const detail = queryClient.query({
     queryKey: detailKey,
     queryFn: async (): Promise<ArticleDetail> => {
       const request = new NextRequest(
@@ -96,6 +97,8 @@ async function prefetchDetail(queryClient: QueryClient, id: string) {
       return { success: true, data: toReaderDetailArticle(json.data) };
     },
   });
+  // 失敗はここで握り潰し、下で状態を見てログに残す（5.108 で非推奨になった prefetchQuery と同じ扱い）
+  await detail.catch(() => undefined);
   // 見つからない・本文の無い記事（404）は珍しくないので、ログは 404 以外だけ残す
   const detailState = queryClient.getQueryState(detailKey);
   const status =
@@ -156,32 +159,32 @@ export async function prefetchReaderArticles({
     1
   );
 
-  await Promise.all([
-    queryClient.prefetchInfiniteQuery({
-      queryKey: listKey,
-      initialPageParam: 1,
-      queryFn: async (): Promise<ArticleListPage> => {
-        const request = new NextRequest(
-          `${INTERNAL_ORIGIN}${endpoint}?${requestParams.toString()}`,
-          { headers: cookie ? { cookie } : undefined }
+  const firstPage = queryClient.infiniteQuery({
+    queryKey: listKey,
+    initialPageParam: 1,
+    getNextPageParam: nextArticlesPageParam,
+    queryFn: async (): Promise<ArticleListPage> => {
+      const request = new NextRequest(
+        `${INTERNAL_ORIGIN}${endpoint}?${requestParams.toString()}`,
+        { headers: cookie ? { cookie } : undefined }
+      );
+      const response =
+        endpoint === '/api/articles/list'
+          ? await getArticleList(request)
+          : await getArticles(request);
+      const json = (await response.json()) as ArticleListResponse;
+      if (!response.ok || !json.success) {
+        throw new Error(
+          `Failed to prefetch reader articles: ${response.status}`
         );
-        const response =
-          endpoint === '/api/articles/list'
-            ? await getArticleList(request)
-            : await getArticles(request);
-        const json = (await response.json()) as ArticleListResponse;
-        if (!response.ok || !json.success) {
-          throw new Error(
-            `Failed to prefetch reader articles: ${response.status}`
-          );
-        }
-        return json;
-      },
-    }),
-    articleDetail,
-  ]);
+      }
+      return json;
+    },
+  });
+  // 一覧の失敗はここで握り潰し、下で状態を見てログに残す（5.108 で非推奨になった prefetchInfiniteQuery と同じ扱い）
+  await Promise.all([firstPage.catch(() => undefined), articleDetail]);
 
-  // prefetchInfiniteQuery は例外を握り潰す。失敗はログに残し、一覧を渡さない
+  // 失敗はログに残し、一覧を渡さない
   const listState = queryClient.getQueryState(listKey);
   if (listState?.status !== 'success') {
     logger.warn(
@@ -201,8 +204,8 @@ export async function prefetchReaderArticles({
   // 記事を選んでいないときに開くのは、クライアントと同じく一覧の先頭
   if (articleParam === null) {
     const firstId =
-      queryClient.getQueryData<InfiniteData<ArticleListPage>>(listKey)
-        ?.pages[0]?.data.items[0]?.id;
+      queryClient.getQueryData<InfiniteData<ArticleListPage>>(listKey)?.pages[0]
+        ?.data.items[0]?.id;
     if (firstId) await prefetchDetail(queryClient, firstId);
   }
 

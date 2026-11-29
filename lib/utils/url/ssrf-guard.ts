@@ -85,10 +85,27 @@ forbiddenRanges.addSubnet('198.18.0.0', 15, 'ipv4');
 forbiddenRanges.addSubnet('224.0.0.0', 4, 'ipv4');
 forbiddenRanges.addSubnet('240.0.0.0', 4, 'ipv4');
 
-// IPv4 を埋め込む IPv6: IPv4 互換（::a.b.c.d）・6to4・Teredo
+// IETF のプロトコル用（DS-Lite の 192.0.0.0/29、NAT64 の発見用の 192.0.0.170 などを含む）
+forbiddenRanges.addSubnet('192.0.0.0', 24, 'ipv4');
+
+// IPv6 のマルチキャスト・廃止されたサイトローカル・文書用。
+// IPv4 の文書用の範囲（192.0.2.0/24・198.51.100.0/24・203.0.113.0/24）は拒否しない。インターネットに
+// 経路が無いので拒否しても守りは増えず、テストが「実在しないが公開の宛先」の例に使う（jest.setup.node.js の
+// DNS のモック。拒否すると、例に使える IPv4 は実在の宛先しか残らない）
+forbiddenRanges.addSubnet('ff00::', 8, 'ipv6');
+forbiddenRanges.addSubnet('fec0::', 10, 'ipv6');
+forbiddenRanges.addSubnet('2001:db8::', 32, 'ipv6');
+
+// IPv4 を埋め込む IPv6: IPv4 互換（::a.b.c.d）・IPv4-translated（::ffff:0:a.b.c.d。net.BlockList は
+// IPv4-mapped の ::ffff:a.b.c.d しか IPv4 として読まない）・6to4・Teredo
 forbiddenRanges.addSubnet('::', 96, 'ipv6');
+forbiddenRanges.addSubnet('::ffff:0:0:0', 96, 'ipv6');
 forbiddenRanges.addSubnet('2002::', 16, 'ipv6');
 forbiddenRanges.addSubnet('2001::', 32, 'ipv6');
+
+// 各ネットワークが内部で使う NAT64 の範囲（RFC 8215）。公開の IPv4 を表す 64:ff9b::/96 と違い、
+// 埋め込む位置も行き先もネットワークごとに決まるので、丸ごと拒否する
+forbiddenRanges.addSubnet('64:ff9b:1::', 48, 'ipv6');
 
 // NAT64（64:ff9b::/96）は丸ごとは拒否しない。IPv6 だけのネットワークでは、すべての IPv4 の
 // サイトがこの範囲に解決されるため。下位32ビットの IPv4 を取り出して IPv4 の範囲で調べる
@@ -205,8 +222,14 @@ function expandIpv6(address: string): number[] | null {
   const tailGroups = tail !== undefined && tail !== '' ? tail.split(':') : [];
   const missing = 8 - headGroups.length - tailGroups.length;
   if (tail === undefined ? missing !== 0 : missing < 1) return null;
-  const all = [...headGroups, ...Array(tail === undefined ? 0 : missing).fill('0'), ...tailGroups];
-  const groups = all.map((g) => (/^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN));
+  const all = [
+    ...headGroups,
+    ...Array(tail === undefined ? 0 : missing).fill('0'),
+    ...tailGroups,
+  ];
+  const groups = all.map((g) =>
+    /^[0-9a-f]{1,4}$/.test(g) ? parseInt(g, 16) : NaN
+  );
   return groups.some(Number.isNaN) ? null : groups;
 }
 

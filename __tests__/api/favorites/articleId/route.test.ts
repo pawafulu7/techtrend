@@ -160,6 +160,23 @@ describe('/api/favorites/[articleId]', () => {
       expect(data.error).toBe('Article not found');
     });
 
+    it('非表示の記事は無いものとして 404 を返し、登録しない', async () => {
+      prismaMock.article.findUnique.mockResolvedValue({
+        ...mockArticle,
+        isHidden: true,
+      });
+
+      const { POST } = await import(
+        '@/app/api/favorites/[articleId]/route'
+      );
+
+      const response = await POST(createPostRequest(), createContext());
+
+      expect(response.status).toBe(404);
+      expect((await response.json()).error).toBe('Article not found');
+      expect(prismaMock.favorite.create).not.toHaveBeenCalled();
+    });
+
     it('既にお気に入りの場合P2002で409を返す', async () => {
       prismaMock.article.findUnique.mockResolvedValue(mockArticle);
       const { Prisma } = jest.requireActual('@/lib/prisma-exports');

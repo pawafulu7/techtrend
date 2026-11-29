@@ -24,7 +24,8 @@ import { digestService } from '@/lib/personalization/digest-service';
 // GET: 記事の既読状態を取得
 /**
  * 未読数（GET）と一括既読（PUT）の対象の範囲。PUT は remainingUnreadCount: 0 を返すので、
- * 両者は同じ範囲（過去 90 日・無効化したソースの記事を除く。issue #688）でなければならない。
+ * 両者は同じ範囲（過去 90 日・無効化したソースの記事と非表示の記事を除く。issue #688）でなければならない。
+ * 非表示の記事は一覧に出ないので、数えると「すべて既読」の件数が一覧の未読より多くなる
  * 無効の間に一括既読したソースを後で有効に戻すと、その記事は未読として出る（受け入れる）
  */
 function unreadScopeStart(): Date {
@@ -41,11 +42,14 @@ async function getHandler(
 
   try {
     const { searchParams } = new URL(req.url);
-    const articleIds = searchParams.get('articleIds')?.split(',') || [];
+    const articleIds = (searchParams.get('articleIds') ?? '')
+      .split(',')
+      .filter(Boolean);
 
     // 未読カウント条件（unreadScopeStart の説明を参照）
     const unreadWhere: Prisma.ArticleWhereInput = {
       publishedAt: { gte: unreadScopeStart() },
+      isHidden: false,
       AND: [enabledSourceWhere()],
       OR: [
         {
@@ -66,18 +70,22 @@ async function getHandler(
       ],
     };
 
-    // 既読記事取得用のwhere条件
-    const readArticlesWhere = {
-      userId: validatedUser.id,
-      isRead: true,
-      ...(articleIds.length > 0 ? { articleId: { in: articleIds } } : {}),
-    };
+    // 既読の ID は、ID を指定したときだけ返す。指定の無い要求（「その他」メニューの「すべて既読にする」）は
+    // 未読の件数しか使わない。全件を返すと、一括既読のたびに増える既読の行（直近 90 日の全記事ぶん）を毎回送る
+    if (articleIds.length === 0) {
+      const unreadCount = await prisma.article.count({ where: unreadWhere });
+      return NextResponse.json({ readArticleIds: [], unreadCount });
+    }
 
-    // トランザクションで両方のクエリを実行
+    // 件数と既読の ID を 1 回の往復で取る
     const [unreadCount, readArticles] = await prisma.$transaction([
       prisma.article.count({ where: unreadWhere }),
       prisma.articleView.findMany({
-        where: readArticlesWhere,
+        where: {
+          userId: validatedUser.id,
+          isRead: true,
+          articleId: { in: articleIds },
+        },
         select: { articleId: true },
       }),
     ]);
@@ -122,6 +130,16 @@ async function postHandler(
       );
     }
     const { articleId } = parseResult.data;
+
+    // 記事の存在確認。非表示の記事は無いものとして扱う（閲覧の記録 POST /api/article-views・
+    // お気に入りの登録と同じ。同じ ArticleView の行を書くので、こちらだけ通すと非表示の記事の行ができる）
+    const article = await prisma.article.findUnique({
+      where: { id: articleId },
+      select: { id: true, isHidden: true },
+    });
+    if (!article || article.isHidden) {
+      return NextResponse.json({ error: 'Article not found' }, { status: 404 });
+    }
 
     // Upsert: 既存のレコードがあれば更新、なければ作成
     const articleView = await prisma.articleView.upsert({
@@ -202,6 +220,7 @@ async function putHandler(
         NULL
       FROM "Article" a
       WHERE a."publishedAt" >= ${ninetyDaysAgo}
+        AND a."isHidden" = false
         AND ${enabledSourceSql()}
         AND NOT EXISTS (
           SELECT 1 FROM "ArticleView" av
