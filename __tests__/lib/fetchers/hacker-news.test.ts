@@ -106,6 +106,7 @@ describe('HackerNewsFetcher', () => {
       ['Cryptography for beginners', 'Blockchain'],
       // 小文字の語には複数形の s を許さない（reacts は「反応する」）
       ['I built a light that reacts to radio waves', 'React'],
+      ['Parsing JSON at gigabytes per second', 'JavaScript'],
     ])(
       '題の一部に含まれるだけの語ではタグを付けない: %s（%s）',
       (title, tag) => {
@@ -130,6 +131,10 @@ describe('HackerNewsFetcher', () => {
       // 以前の部分一致で付いていた AI のタグを落とさない（GenAI・複数形の AIs）
       ['GenAI Image Editing Showdown', 'AI'],
       ['We let AIs run radio stations', 'AI'],
+      // 続けて書いた名前（ReactJS・VueJS）と、js で終わるライブラリの名前
+      ['ReactJS performance guide', 'React'],
+      ['VueJS 4 is out', 'Vue'],
+      ['LittleJS: a tiny game engine', 'JavaScript'],
     ])('語として含むときはタグを付ける: %s（%s）', (title, tag) => {
       const tags = (fetcher as any).generateHackerNewsTags(
         title,

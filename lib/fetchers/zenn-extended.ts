@@ -25,6 +25,9 @@ interface ZennRSSItem {
   isoDate?: string;
 }
 
+/** スラッグで js を続けて書く名前がある語（nextjs・nodejs・reactjs・vuejs） */
+const JS_SUFFIXED_KEYWORDS = new Set(['react', 'vue', 'next', 'node']);
+
 export class ZennExtendedFetcher extends BaseFetcher {
   private parser: Parser<unknown, ZennRSSItem>;
 
@@ -219,10 +222,13 @@ export class ZennExtendedFetcher extends BaseFetcher {
       ];
 
       // - で区切った語で照合する（部分一致だと google-drive・category の go に当たる）。
-      // nextjs・nodejs・vuejs のように js を続けて書いた語も当てる
-      const slugWords = new Set(slug.split('-'));
+      // vue3・python3 のように版の数字を続けた語と、nextjs・nodejs・vuejs のように js を続けた語も当てる。
+      // js を続けるのは、その書き方の名前がある語だけ（gojs は図を描く JavaScript のライブラリで、Go ではない）
+      const slugWords = slug.split('-');
       for (const keyword of techKeywords) {
-        if (slugWords.has(keyword) || slugWords.has(`${keyword}js`)) {
+        const jsSuffix = JS_SUFFIXED_KEYWORDS.has(keyword) ? '(?:js)?' : '';
+        const pattern = new RegExp(`^${keyword}${jsSuffix}\\d*$`);
+        if (slugWords.some((word) => pattern.test(word))) {
           tags.push(keyword);
         }
       }

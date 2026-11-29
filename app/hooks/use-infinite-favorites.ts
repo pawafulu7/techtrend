@@ -8,6 +8,7 @@ import type {
   FavoritesApiResponse,
 } from '@/lib/favorites/types';
 import { isSiteGateErrorResponse } from '@/lib/utils/action-error-messages';
+import { MAX_PAGE } from '@/lib/pagination/page-params';
 
 /** 画面で文言を選べるよう、HTTP ステータスと、サイトの入口の拒否かを持たせる（issue #729） */
 export class FavoritesFetchError extends Error {
@@ -240,7 +241,8 @@ export function useInfiniteFavorites(options: UseFavoritesOptions = {}) {
     },
     getNextPageParam: (lastPage) => {
       const { page, totalPages } = lastPage.pagination;
-      return page < totalPages ? page + 1 : undefined;
+      // API は page を MAX_PAGE で切る。その先を求めると同じページが返り続けるので、そこで止める
+      return page < Math.min(totalPages, MAX_PAGE) ? page + 1 : undefined;
     },
     initialPageParam: 1,
     staleTime: 1000 * 60 * 5, // 5分間キャッシュ

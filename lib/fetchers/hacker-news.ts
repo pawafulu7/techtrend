@@ -3,7 +3,7 @@ import { CreateArticleInput, FetchResult } from '@/types';
 import { Source } from '@/lib/prisma-exports';
 import { isUrlFromDomain } from '@/lib/utils/url/url-validator';
 import { fetchWithTimeout } from '../utils/fetch-with-timeout';
-import { hasExactWord, hasWord } from './keyword-match';
+import { hasExactWord, hasWord, hasWordEndingWith } from './keyword-match';
 
 interface HackerNewsStory {
   id: number;
@@ -175,7 +175,12 @@ export class HackerNewsFetcher extends BaseFetcher {
       const lowerTitle = title.toLowerCase();
 
       // プログラミング言語
-      if (lowerTitle.includes('javascript') || hasWord(lowerTitle, 'js')) {
+      // nextjs・Yjs のように js を続けて書いたライブラリの名前も当てる（以前の部分一致では当たっていた）
+      if (
+        lowerTitle.includes('javascript') ||
+        hasWord(lowerTitle, 'js') ||
+        hasWordEndingWith(lowerTitle, 'js')
+      ) {
         tags.add('JavaScript');
       }
       if (lowerTitle.includes('python')) {
@@ -191,10 +196,11 @@ export class HackerNewsFetcher extends BaseFetcher {
       if (lowerTitle.includes('typescript')) {
         tags.add('TypeScript');
       }
-      if (hasWord(lowerTitle, 'react')) {
+      // ReactJS・VueJS と続けて書いた名前も当てる（reaction・reacts は当てない）
+      if (hasWord(lowerTitle, 'react') || hasWord(lowerTitle, 'reactjs')) {
         tags.add('React');
       }
-      if (hasWord(lowerTitle, 'vue')) {
+      if (hasWord(lowerTitle, 'vue') || hasWord(lowerTitle, 'vuejs')) {
         tags.add('Vue');
       }
 

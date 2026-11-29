@@ -3,9 +3,17 @@
 
 FROM mcr.microsoft.com/playwright:v1.65.1-jammy
 
+# Playwright のイメージは v1.65 から Node.js 26 を入れる（公式の utils/docker/Dockerfile.jammy の NODE_VERSION）。
+# 本番・CI と同じ Node.js 24（package.json の engines）に入れ替える。公式と同じ NodeSource の配布から入れ、
+# 入った版を確かめる（違えばビルドを止める）
+ARG NODE_MAJOR=24
+
 # Install additional dependencies
-RUN apt-get update && apt-get install -y \
+RUN sed -i "s|node_[0-9]*\.x|node_${NODE_MAJOR}.x|" /etc/apt/sources.list.d/nodesource.list \
+    && apt-get update && apt-get install -y --allow-downgrades \
+    "nodejs=${NODE_MAJOR}.*" \
     git \
+    && node --version | grep -q "^v${NODE_MAJOR}\." \
     && rm -rf /var/lib/apt/lists/*
 
 # Create app directory

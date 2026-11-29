@@ -11,6 +11,7 @@
  */
 
 import type { HomePersonalization } from '@/lib/personalization/preferences-state';
+import { MAX_PAGE } from '@/lib/pagination/page-params';
 import {
   isPaperSourceId,
   withoutPaperSourceIds,
@@ -161,7 +162,8 @@ export function nextArticlesPageParam(lastPage: {
   data: { page: number; totalPages: number };
 }): number | undefined {
   const { page, totalPages } = lastPage.data;
-  return page < totalPages ? page + 1 : undefined;
+  // API は page を MAX_PAGE で切る。その先を求めると同じページが返り続けるので、そこで止める
+  return page < Math.min(totalPages, MAX_PAGE) ? page + 1 : undefined;
 }
 
 export interface ArticlesRequestOptions {

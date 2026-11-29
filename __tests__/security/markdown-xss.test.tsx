@@ -29,7 +29,7 @@ describe('Markdown XSS Prevention', () => {
     const result: AgentSearchResult = {
       query: 'test',
       response:
-        'Image: ![img](data:text/html,<script>alert("XSS")</script>) and safe text',
+        'Image: ![img](data:text/html,<script>alert("XSS")</script>) and **safe text**',
       toolCalls: [],
       usage: { totalTokens: 0 },
       cached: false,
@@ -37,12 +37,15 @@ describe('Markdown XSS Prevention', () => {
     };
 
     const { container } = render(<AgentAnswerPanel result={result} />);
-    const img = await screen.findByRole('img', { name: 'img' });
-    expect(container.textContent).toContain('safe text');
+    // 書式付きの描画（遅延読み込みの後）を待つ。読み込み中は回答の文字をそのまま出すので、太字を目印にする
+    expect((await screen.findByText('safe text')).tagName).toBe('STRONG');
+    // 回答の画像は読み込まず、代わりの文字（alt）で出す（app/components/common/markdown-renderer.tsx）
+    expect(container.querySelector('img')).toBeNull();
+    expect(container.textContent).toContain('img');
     expect(container.textContent).not.toContain('data:');
     expect(container.textContent).not.toContain('script');
     // 文字だけでなく属性も見る（URL の除去が外れても文字は変わらないため）
-    expect(img.getAttribute('src') ?? '').not.toContain('data:');
+    expect(container.innerHTML).not.toContain('data:');
   });
 
   test('does not render inline HTML (no rehype-raw)', async () => {

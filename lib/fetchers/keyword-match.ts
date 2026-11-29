@@ -40,3 +40,22 @@ export function hasWord(text: string, word: string): boolean {
 export function hasExactWord(text: string, word: string): boolean {
   return wordPattern(word, true).test(text);
 }
+
+const suffixPatternCache = new Map<string, RegExp>();
+
+/**
+ * 末尾が suffix の語（suffix そのものは除く）を含むか（大文字小文字を区別しない）。nextjs・Yjs・littlejs の
+ * ように、ライブラリの名前に js を続けて書いた語に使う（json は js で終わらないので当たらない）
+ */
+export function hasWordEndingWith(text: string, suffix: string): boolean {
+  let pattern = suffixPatternCache.get(suffix);
+  if (!pattern) {
+    const escaped = suffix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    pattern = new RegExp(
+      `(?:^|[^A-Za-z0-9])[A-Za-z0-9]+${escaped}(?:[^A-Za-z]|$)`,
+      'i'
+    );
+    suffixPatternCache.set(suffix, pattern);
+  }
+  return pattern.test(text);
+}

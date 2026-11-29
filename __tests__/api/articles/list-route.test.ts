@@ -505,8 +505,8 @@ describe('/api/articles/list', () => {
       ([base]) => base === 'articles:lightweight'
     );
     expect(listKeyCall?.[1]?.params).toMatchObject({
-      sources: 'ids:Source1',
-      excludeSources: 'ids:Paper_A',
+      sources: 'ids:["Source1"]',
+      excludeSources: 'ids:["Paper_A"]',
     });
   });
 

@@ -1,4 +1,8 @@
-import { hasExactWord, hasWord } from '@/lib/fetchers/keyword-match';
+import {
+  hasExactWord,
+  hasWord,
+  hasWordEndingWith,
+} from '@/lib/fetchers/keyword-match';
 
 describe('hasWord（大文字小文字を区別しない語の照合）', () => {
   it.each([
@@ -50,5 +54,20 @@ describe('hasExactWord（大文字小文字を区別する語の照合）', () =
     ['GenAI in production', 'AI', false],
   ])('%s に %s は %s', (text, word, expected) => {
     expect(hasExactWord(text, word)).toBe(expected);
+  });
+});
+
+describe('hasWordEndingWith（末尾が指定の文字の語の照合）', () => {
+  it.each([
+    ['nextjs 15 released', true],
+    ['Yjs internals', true],
+    ['LittleJS: a tiny game engine', true],
+    // json は js で終わらない
+    ['parsing json fast', false],
+    ['GeoJSON tools', false],
+    // js そのものは hasWord で照合する（この関数は js の前に文字のある語だけ）
+    ['js is everywhere', false],
+  ])('%s に js で終わる語は %s', (text, expected) => {
+    expect(hasWordEndingWith(text, 'js')).toBe(expected);
   });
 });

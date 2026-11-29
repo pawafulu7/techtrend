@@ -242,6 +242,13 @@ describe('duplicate-detection', () => {
       ).toBe(true);
     });
 
+    // 短い題は文字の類似度が低いので、最後の比較で番号の書き方をそろえて同じ回にする
+    it('短い題でも、番号の書き方だけが違えば同じ回として重複と判定する', () => {
+      expect(isDuplicate('第十二回', '第12回', 0.85)).toBe(true);
+      expect(isDuplicate('第01号', '第1号', 0.85)).toBe(true);
+      expect(isDuplicate('第十二回', '第十三回', 0.85)).toBe(false);
+    });
+
     it('漢数字で書いた番号でも、番号が違えば別の回', () => {
       expect(
         isDuplicate(

@@ -172,15 +172,25 @@ function normalizeSequenceNumber(token: string): string {
   return token;
 }
 
+/** 目印の 1 つを比べる形にそろえる（その二 は その2 に） */
+function normalizeSequenceToken(token: string): string {
+  return token.startsWith('その')
+    ? `その${normalizeSequenceNumber(token.slice(2))}`
+    : normalizeSequenceNumber(token);
+}
+
 /** 何番目かの目印の並び。書き方だけが違う同じ番号（第01号と第1号、第一回と第1回）は同じ目印として比べる */
 function sequenceTokens(text: string): string {
   return (text.match(SEQUENCE_TOKEN) ?? [])
-    .map((token) =>
-      token.startsWith('その')
-        ? `その${normalizeSequenceNumber(token.slice(2))}`
-        : normalizeSequenceNumber(token)
-    )
+    .map(normalizeSequenceToken)
     .join(',');
+}
+
+/** 接尾辞を除き、番号の書き方（0 埋め・漢数字）をそろえた題。番号そのものは残す（最後の比較に使う） */
+function canonicalTitle(title: string): string {
+  return normalizeJapanese(title)
+    .replace(TOPIC_SUFFIX, '')
+    .replace(SEQUENCE_TOKEN, normalizeSequenceToken);
 }
 
 /**
@@ -218,12 +228,10 @@ export function isDuplicate(
   const keywordSim = calculateKeywordSimilarity(title1, title2);
   if (keywordSim >= 0.7) return true;
 
-  // 「〜について」「〜の話」などの接尾辞を除いて比較
-  // （以前は番号と日付も置き換えて比べていたが、何番目かだけが違う組は上で別の記事にしている）
-  return (
-    normalizeJapanese(title1).replace(TOPIC_SUFFIX, '') ===
-    normalizeJapanese(title2).replace(TOPIC_SUFFIX, '')
-  );
+  // 「〜について」「〜の話」などの接尾辞を除き、番号の書き方をそろえて比較する（「第十二回」と「第12回」は
+  // 短い題だと類似度が低いので、ここで同じ回にする）。以前は番号と日付も置き換えて比べていたが、
+  // 何番目かだけが違う組は上で別の記事にしている
+  return canonicalTitle(title1) === canonicalTitle(title2);
 }
 
 // 記事グループから重複を除外

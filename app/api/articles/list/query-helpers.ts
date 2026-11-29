@@ -327,10 +327,14 @@ export function normalizeExcludeSourcesForCacheKey(
   return sourceIdsKey(parseSourceIds(excludeSources, null), 'none');
 }
 
-/** ID の並びのキー（重複を除いて並べる）。空なら絞り込まないときの値 */
+/**
+ * ID の並びのキー（重複を除いて並べる）。空なら絞り込まないときの値。
+ * 並びは JSON で書く。カンマでつなぐと、sourceId=a,b（ID が「a,b」の 1 件）と sources=a,b（a と b の 2 件）が
+ * 同じキーになり、前者の 0 件の結果が後者に返る
+ */
 function sourceIdsKey(ids: string[], whenEmpty: 'all' | 'none'): string {
   const unique = [...new Set(ids)].sort();
-  return unique.length > 0 ? `ids:${unique.join(',')}` : whenEmpty;
+  return unique.length > 0 ? `ids:${JSON.stringify(unique)}` : whenEmpty;
 }
 
 /** Parameters for fetching total count with caching */

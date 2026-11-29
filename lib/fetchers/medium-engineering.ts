@@ -9,7 +9,7 @@ import { ContentEnricherFactory } from '@/lib/enrichers';
 import { classifyEnrichmentError } from '@/lib/enrichers/error-classifier';
 import { normalizeTagInput } from '@/lib/tags/tag-input-normalizer';
 import logger from '@/lib/logger';
-import { hasWord } from './keyword-match';
+import { hasWord, hasWordEndingWith } from './keyword-match';
 
 interface MediumItem {
   title?: string;
@@ -263,7 +263,12 @@ export class MediumEngineeringFetcher extends BaseFetcher {
 
       // プログラミング言語
       // 短い語は語として照合する（部分一致だと ios が scenarios に、swift が swiftly に当たる。keyword-match.ts）
-      if (lowerTitle.includes('javascript') || hasWord(lowerTitle, 'js')) {
+      // nextjs・Yjs のように js を続けて書いたライブラリの名前も当てる（以前の部分一致では当たっていた）
+      if (
+        lowerTitle.includes('javascript') ||
+        hasWord(lowerTitle, 'js') ||
+        hasWordEndingWith(lowerTitle, 'js')
+      ) {
         tags.add('JavaScript');
       }
       if (lowerTitle.includes('python')) {
@@ -278,7 +283,8 @@ export class MediumEngineeringFetcher extends BaseFetcher {
       if (hasWord(lowerTitle, 'swift')) {
         tags.add('Swift');
       }
-      if (hasWord(lowerTitle, 'react')) {
+      // ReactJS と続けて書いた名前も当てる（reaction・reacts は当てない）
+      if (hasWord(lowerTitle, 'react') || hasWord(lowerTitle, 'reactjs')) {
         tags.add('React');
       }
       if (lowerTitle.includes('android')) {
