@@ -152,6 +152,18 @@ export function infiniteArticlesQueryKey(normalizedFilters: ArticleFilters) {
   return ['infinite-articles', JSON.stringify(normalizedFilters)] as const;
 }
 
+/**
+ * 一覧 API の応答（{ data: { page, totalPages } }）から次に取るページ。最後のページなら undefined。
+ * ホームとリーダーの無限スクロールと、サーバーの先読みの getNextPageParam に同じものを渡す
+ * （TanStack Query 5.108 から先読みでも必須。キャッシュに古いページが 2 つ以上あると、取り直しに使われる）
+ */
+export function nextArticlesPageParam(lastPage: {
+  data: { page: number; totalPages: number };
+}): number | undefined {
+  const { page, totalPages } = lastPage.data;
+  return page < totalPages ? page + 1 : undefined;
+}
+
 export interface ArticlesRequestOptions {
   page: number;
   /** 前のページで得た総件数（page > 1 で COUNT を省くため） */

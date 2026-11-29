@@ -16,6 +16,9 @@ const customJestConfig = {
   moduleFileExtensions: ['ts', 'tsx', 'js', 'jsx', 'json', 'node'],
   reporters: ['default'],
   moduleNameMapper: {
+    // @ai-sdk/provider-utils（5.0.85 以降）は zod/v4/locales/en.js を import する。zod の exports はこの道を
+    // require でも ESM の .js に向けるので、CJS で読む Jest では失敗する。同じ中身の CJS 版（.cjs）に向ける
+    '^zod/v4/locales/(.+)\\.js$': '<rootDir>/node_modules/zod/v4/locales/$1.cjs',
     // 統合テストでは実際のPrismaとRedisを使用するため、モックをマッピングしない
     '^@/(.*)$': '<rootDir>/$1',
   },

@@ -46,6 +46,7 @@ describe('generateGeminiText', () => {
     delete process.env.GOOGLE_GEMINI_BASE_URL;
     delete process.env.GOOGLE_GENAI_USE_VERTEXAI;
     delete process.env.GOOGLE_GENAI_USE_ENTERPRISE;
+    delete process.env.GOOGLE_GENAI_API_VERSION;
     resetEnvCache();
     resetGeminiConfigCache();
     global.fetch = mockFetch as unknown as typeof fetch;
@@ -177,6 +178,23 @@ describe('generateGeminiText', () => {
       );
     }
   );
+
+  // SDK 3 の既定は v1。主経路（gemini-config.ts）と同じ v1beta に固定している
+  it('GOOGLE_GENAI_API_VERSION=v1 があっても v1beta のパスを呼ぶ', async () => {
+    process.env.GOOGLE_GENAI_API_VERSION = 'v1';
+
+    await generateGeminiText(createGeminiClient('k1'), {
+      model: 'm1',
+      prompt: 'p',
+      maxOutputTokens: 10,
+      temperature: 0,
+      timeoutMs: 1000,
+    });
+
+    expect(requestOf(0).url).toBe(
+      'https://generativelanguage.googleapis.com/v1beta/models/m1:generateContent'
+    );
+  });
 });
 
 describe('isCompleteFinish', () => {

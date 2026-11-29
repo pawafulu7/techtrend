@@ -27,6 +27,7 @@ import {
   buildHomeArticleFilters,
   infiniteArticlesQueryKey,
   isMobileUserAgent,
+  nextArticlesPageParam,
   normalizeArticleFilters,
 } from '@/lib/articles/home-articles-query';
 import {
@@ -137,6 +138,7 @@ export async function prefetchHomeArticles({
   await queryClient.prefetchInfiniteQuery({
     queryKey,
     initialPageParam: 1,
+    getNextPageParam: nextArticlesPageParam,
     queryFn: async (): Promise<ArticlesResponse> => {
       const requestedAt = Date.now();
       const request = new NextRequest(

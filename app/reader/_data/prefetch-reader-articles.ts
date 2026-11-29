@@ -35,6 +35,7 @@ import {
   readerListQueryKey,
   toReaderDetailArticle,
 } from '@/lib/articles/reader-articles-query';
+import { nextArticlesPageParam } from '@/lib/articles/home-articles-query';
 import {
   toHomePersonalization,
   type HomePersonalization,
@@ -160,6 +161,7 @@ export async function prefetchReaderArticles({
     queryClient.prefetchInfiniteQuery({
       queryKey: listKey,
       initialPageParam: 1,
+      getNextPageParam: nextArticlesPageParam,
       queryFn: async (): Promise<ArticleListPage> => {
         const request = new NextRequest(
           `${INTERNAL_ORIGIN}${endpoint}?${requestParams.toString()}`,
@@ -201,8 +203,8 @@ export async function prefetchReaderArticles({
   // 記事を選んでいないときに開くのは、クライアントと同じく一覧の先頭
   if (articleParam === null) {
     const firstId =
-      queryClient.getQueryData<InfiniteData<ArticleListPage>>(listKey)
-        ?.pages[0]?.data.items[0]?.id;
+      queryClient.getQueryData<InfiniteData<ArticleListPage>>(listKey)?.pages[0]
+        ?.data.items[0]?.id;
     if (firstId) await prefetchDetail(queryClient, firstId);
   }
 

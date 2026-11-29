@@ -21,6 +21,7 @@ import {
   buildArticlesRequest,
   infiniteArticlesQueryKey,
   isMobileUserAgent,
+  nextArticlesPageParam,
   normalizeArticleFilters,
   type ArticleFilters,
 } from '@/lib/articles/home-articles-query';
@@ -458,10 +459,8 @@ export function useInfiniteArticles(
       // ページ自体に持たせる
       return { ...data, fetchedAt: Date.now(), requestedAt };
     },
-    getNextPageParam: (lastPage) => {
-      const { page, totalPages } = lastPage.data;
-      return page < totalPages ? page + 1 : undefined;
-    },
+    // サーバーの先読み（prefetch-home-articles.ts）と同じ関数
+    getNextPageParam: nextArticlesPageParam,
     initialPageParam: 1,
     // mount / focus / reconnect / interval の自動再取得はすべて無効にしている
     // （一覧は cron でしか変わらない、という判断に基づく意図的なトレードオフ）。
