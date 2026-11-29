@@ -24,7 +24,8 @@ import { digestService } from '@/lib/personalization/digest-service';
 // GET: 記事の既読状態を取得
 /**
  * 未読数（GET）と一括既読（PUT）の対象の範囲。PUT は remainingUnreadCount: 0 を返すので、
- * 両者は同じ範囲（過去 90 日・無効化したソースの記事を除く。issue #688）でなければならない。
+ * 両者は同じ範囲（過去 90 日・無効化したソースの記事と非表示の記事を除く。issue #688）でなければならない。
+ * 非表示の記事は一覧に出ないので、数えると「すべて既読」の件数が一覧の未読より多くなる
  * 無効の間に一括既読したソースを後で有効に戻すと、その記事は未読として出る（受け入れる）
  */
 function unreadScopeStart(): Date {
@@ -46,6 +47,7 @@ async function getHandler(
     // 未読カウント条件（unreadScopeStart の説明を参照）
     const unreadWhere: Prisma.ArticleWhereInput = {
       publishedAt: { gte: unreadScopeStart() },
+      isHidden: false,
       AND: [enabledSourceWhere()],
       OR: [
         {
@@ -202,6 +204,7 @@ async function putHandler(
         NULL
       FROM "Article" a
       WHERE a."publishedAt" >= ${ninetyDaysAgo}
+        AND a."isHidden" = false
         AND ${enabledSourceSql()}
         AND NOT EXISTS (
           SELECT 1 FROM "ArticleView" av

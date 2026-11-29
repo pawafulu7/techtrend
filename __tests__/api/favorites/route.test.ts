@@ -212,6 +212,8 @@ describe('/api/favorites', () => {
       ['数字でない page', 'page=abc', { skip: 0, take: 20 }],
       ['limit の上限（100）を超える', 'limit=100000', { skip: 0, take: 100 }],
       ['limit=0', 'limit=0', { skip: 0, take: 20 }],
+      // skip が Infinity や整数の範囲を超えないよう、page も上限（10000）で切る
+      ['とても大きい page', `page=${'9'.repeat(30)}`, { skip: 9999 * 20, take: 20 }],
     ])('%s は 500 にせず範囲内に丸める', async (_label, query, expected) => {
       prismaMock.favorite.findMany.mockResolvedValue([]);
       prismaMock.favorite.count.mockResolvedValue(0);

@@ -298,7 +298,9 @@ export function normalizeSearchForCacheKey(search: string | null): string {
  *
  * ソース ID は大文字小文字を変えない。検索の条件（applySourceFilter）は送られた ID のまま DB と
  * 大文字小文字を区別して照合するので、キーだけ小文字にすると、大文字で送った要求の結果（0 件など）が
- * 正しい要求と同じキーに入ってしまう。そろえるのは、結果の変わらない空白・重複・順序だけ
+ * 正しい要求と同じキーに入ってしまう。そろえるのは、結果の変わらない空白・重複・順序だけ。
+ * ID の並びには `ids:` を付け、特別な値（sources=all・none）と同じキーにしない。条件は sources が
+ * ちょうど all・none のときだけ特別に扱い、sourceId=all や sources=all, は ID が all のソースに絞るため
  */
 export function normalizeSourcesForCacheKey(
   sources: string | null,
@@ -309,23 +311,26 @@ export function normalizeSourcesForCacheKey(
     if (trimmedLower === 'all' || trimmedLower === 'none') {
       return trimmedLower;
     }
-    const sourceIds = [...new Set(parseSourceIds(sources, null))].sort();
-    return sourceIds.length > 0 ? sourceIds.join(',') : 'all';
+    return sourceIdsKey(parseSourceIds(sources, null), 'all');
   }
-  const sourceIds = parseSourceIds(null, sourceId);
-  return sourceIds.length > 0 ? sourceIds[0] : 'all';
+  return sourceIdsKey(parseSourceIds(null, sourceId), 'all');
 }
 
 /**
  * Normalize excludeSources string for cache key consistency
- * （大文字小文字を変えない理由は normalizeSourcesForCacheKey と同じ）
+ * （大文字小文字を変えない理由と `ids:` を付ける理由は normalizeSourcesForCacheKey と同じ）
  */
 export function normalizeExcludeSourcesForCacheKey(
   excludeSources: string | null
 ): string {
   if (!excludeSources) return 'none';
-  const ids = [...new Set(parseSourceIds(excludeSources, null))].sort();
-  return ids.length > 0 ? ids.join(',') : 'none';
+  return sourceIdsKey(parseSourceIds(excludeSources, null), 'none');
+}
+
+/** ID の並びのキー（重複を除いて並べる）。空なら絞り込まないときの値 */
+function sourceIdsKey(ids: string[], whenEmpty: 'all' | 'none'): string {
+  const unique = [...new Set(ids)].sort();
+  return unique.length > 0 ? `ids:${unique.join(',')}` : whenEmpty;
 }
 
 /** Parameters for fetching total count with caching */

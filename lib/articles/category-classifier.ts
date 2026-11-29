@@ -1,16 +1,4 @@
 import { Tag, ArticleCategory } from '@/lib/prisma-exports';
-import { hasWord } from '@/lib/fetchers/keyword-match';
-
-/**
- * 語が文中にあるか。5 文字以下の英字の語は語として照合する（部分一致だと ui が build・guide に、go が
- * good・django に、ai が again・email に当たる。lib/fetchers/keyword-match.ts）。長い語と日本語を含む語は
- * 部分一致のまま（cybersecurity の security、日本語の文の中の語も当てる）
- */
-function containsTerm(text: string, term: string): boolean {
-  return term.length <= 5 && /^[\x20-\x7e]+$/.test(term)
-    ? hasWord(text, term)
-    : text.includes(term);
-}
 
 // カテゴリとタグのマッピング（Enumのアンダースコア形式に対応）
 export const CATEGORY_MAPPINGS = {
@@ -53,9 +41,8 @@ export class CategoryClassifier {
         if (tagNames.includes(lowerCategoryTag)) {
           score += 3;
         }
-        // タグ名がカテゴリの語を含む（React Native の react など）: 1点。
-        // 逆向き（短いタグ go が django・mongodb の一部）や語の一部（javascript の java）は数えない
-        else if (tagNames.some(tag => containsTerm(tag, lowerCategoryTag))) {
+        // 部分一致: 1点
+        else if (tagNames.some(tag => tag.includes(lowerCategoryTag) || lowerCategoryTag.includes(tag))) {
           score += 1;
         }
       }
@@ -80,8 +67,6 @@ export class CategoryClassifier {
    */
   static classifyByContent(title: string, content?: string | null): ArticleCategory | null {
     const categoryScores: Record<string, number> = {};
-    const lowerTitle = title.toLowerCase();
-    const lowerContent = content ? content.toLowerCase() : null;
 
     for (const [category, categoryTags] of Object.entries(CATEGORY_MAPPINGS)) {
       let score = 0;
@@ -90,11 +75,11 @@ export class CategoryClassifier {
         const lowerTag = categoryTag.toLowerCase();
         
         // タイトル内での出現: 2点
-        if (containsTerm(lowerTitle, lowerTag)) {
+        if (title.toLowerCase().includes(lowerTag)) {
           score += 2;
         }
         // コンテンツ内での出現: 1点
-        else if (lowerContent && containsTerm(lowerContent, lowerTag)) {
+        else if (content && content.toLowerCase().includes(lowerTag)) {
           score += 1;
         }
       }

@@ -123,6 +123,8 @@ describe('/api/articles/read-status', () => {
       expect(unreadWhere.AND).toContainEqual({
         source: { is: { enabled: true } },
       });
+      // 非表示の記事も数えない（一覧に出ないので、数えると一覧の未読より多くなる）
+      expect(unreadWhere.isHidden).toBe(false);
     });
 
     it('特定の記事IDの既読状態を返す', async () => {
@@ -304,6 +306,10 @@ describe('/api/articles/read-status', () => {
       expect(
         sqlFragmentsOf(prismaMock.$executeRaw.mock.calls[0], { afterAnd: true })
       ).toContainEqual(expect.stringContaining(ENABLED_SOURCE_SQL));
+      // 非表示の記事は既読にしない（GET の未読数と同じ範囲）
+      expect(
+        (prismaMock.$executeRaw.mock.calls[0][0] as readonly string[]).join('')
+      ).toContain('a."isHidden" = false');
 
       // Redisキャッシュクリアの呼び出しを確認
       // モックではRedisサービスが存在し、clearPatternが呼ばれる

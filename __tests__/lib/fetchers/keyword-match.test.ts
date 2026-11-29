@@ -15,6 +15,11 @@ describe('hasWord（大文字小文字を区別しない語の照合）', () => 
     ['testing scenarios', 'ios', false],
     ['AI & ML', 'ai', true],
     ['Maintainers', 'ai', false],
+    // 後ろに版の数字や複数形の s が続いても同じ語として当てる
+    ['react19 の新機能', 'react', true],
+    ['vue3 入門', 'vue', true],
+    ['llms in production', 'llm', true],
+    ['ios17 released', 'ios', true],
   ])('%s に %s は %s', (text, word, expected) => {
     expect(hasWord(text, word)).toBe(expected);
   });
@@ -35,6 +40,9 @@ describe('hasExactWord（大文字小文字を区別する語の照合）', () =
     ['AI-powered code review', 'AI', true],
     ['Why I said no', 'AI', false],
     ['HTML forms in 2026', 'ML', false],
+    ['Go1.22 is out', 'Go', true],
+    ['Gopher conference', 'Go', false],
+    ['AIs that write code', 'AI', true],
   ])('%s に %s は %s', (text, word, expected) => {
     expect(hasExactWord(text, word)).toBe(expected);
   });

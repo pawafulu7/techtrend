@@ -122,10 +122,18 @@ function isVersionOnlyDifference(title1: string, title2: string): boolean {
 // 「〜について」「〜の話」などの接尾辞（付いていても同じ記事として比べる）
 const TOPIC_SUFFIX = /(について|の話|のこと|に関して)$/;
 
-// 何番目かを表す部分。数字（号・回・連番・年・日付）と、前編・後編・その2 などの目印。
-// normalizeJapanese の後に使う（全角の数字は半角に、カタカナはひらがなになっている）
+// 何番目かを表す部分。数字（号・回・連番・年・日付）・漢数字（第十二回）と、前編・後編・その2 などの目印。
+// normalizeJapanese の後に使う（全角の数字は半角に、カタカナはひらがなになっている）。
+// 漢数字は「一覧」「九州」などの語にも入るが、除いた残りが完全に一致するときだけ使うので、別の題とは取り違えない
 const SEQUENCE_TOKEN =
-  /\d+|前編|中編|後編|前半|後半|上巻|中巻|下巻|その(?:\d+|[一二三四五六七八九十]+)/g;
+  /\d+|[〇一二三四五六七八九十百千]+|前編|中編|後編|前半|後半|上巻|中巻|下巻|その(?:\d+|[一二三四五六七八九十]+)/g;
+
+/** 何番目かの目印の並び。数字は 0 埋めの違い（第01号と第1号）を同じ番号として比べる */
+function sequenceTokens(text: string): string {
+  return (text.match(SEQUENCE_TOKEN) ?? [])
+    .map((token) => (/^\d+$/.test(token) ? token.replace(/^0+(?=\d)/, '') : token))
+    .join(',');
+}
 
 /**
  * 何番目かだけが違うタイトルか（例: 「This Week in Rust 512」と「513」、「〜 前編」と「〜 後編」、
@@ -137,9 +145,7 @@ const SEQUENCE_TOKEN =
 function isSequenceOnlyDifference(title1: string, title2: string): boolean {
   const norm1 = normalizeJapanese(title1).replace(TOPIC_SUFFIX, '');
   const norm2 = normalizeJapanese(title2).replace(TOPIC_SUFFIX, '');
-  const tokens1 = norm1.match(SEQUENCE_TOKEN) ?? [];
-  const tokens2 = norm2.match(SEQUENCE_TOKEN) ?? [];
-  if (tokens1.join(',') === tokens2.join(',')) return false;
+  if (sequenceTokens(norm1) === sequenceTokens(norm2)) return false;
   const rest = (text: string) =>
     text.replace(SEQUENCE_TOKEN, ' ').replace(/\s+/g, ' ').trim();
   return rest(norm1) === rest(norm2);
