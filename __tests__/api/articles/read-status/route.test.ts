@@ -64,6 +64,10 @@ describe('/api/articles/read-status', () => {
     // デフォルトのPrismaモック設定
     prismaMock.article = {
       count: jest.fn().mockResolvedValue(0),
+      // 既読の登録は記事の存在を確かめる（既定は表示中の記事）
+      findUnique: jest
+        .fn()
+        .mockResolvedValue({ id: 'article1', isHidden: false }),
     };
 
     prismaMock.articleView = {
@@ -228,6 +232,28 @@ describe('/api/articles/read-status', () => {
           readAt: expect.any(Date),
         },
       });
+    });
+
+    // 閲覧の記録・お気に入りの登録と同じく、非表示の記事は無いものとして扱う（同じ ArticleView の行を書く）
+    it.each([
+      ['非表示の記事', { id: 'article1', isHidden: true }],
+      ['存在しない記事', null],
+    ])('%s は 404 を返し、既読を記録しない', async (_label, article) => {
+      prismaMock.article.findUnique.mockResolvedValue(article);
+
+      const response = await POST(
+        new NextRequest('http://localhost/api/articles/read-status', {
+          method: 'POST',
+          body: JSON.stringify({ articleId: 'article1' }),
+        })
+      );
+
+      expect(response.status).toBe(404);
+      expect(prismaMock.article.findUnique).toHaveBeenCalledWith({
+        where: { id: 'article1' },
+        select: { id: true, isHidden: true },
+      });
+      expect(prismaMock.articleView.upsert).not.toHaveBeenCalled();
     });
 
     it('articleIdが無い場合400を返す', async () => {

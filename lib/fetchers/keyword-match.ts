@@ -34,8 +34,8 @@ export function hasWord(text: string, word: string): boolean {
 }
 
 /**
- * 語として含むか（大文字小文字を区別する）。Go・AI・ML のように、小文字では普通の英単語や
- * 別の語の一部になるものに使う（「Let's go」「said」）
+ * 語として含むか（大文字小文字を区別する）。Go のように、小文字では普通の英単語になるものに使う
+ * （「Let's go」）
  */
 export function hasExactWord(text: string, word: string): boolean {
   return wordPattern(word, true).test(text);

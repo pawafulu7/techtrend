@@ -203,6 +203,32 @@ describe('duplicate-detection', () => {
       ).toBe(false);
     });
 
+    // 番号の飾り（#・【】）や末尾の記号だけが違っても、番号が違えば別の回（類似度で重複にすると捨てられる）
+    it('記号だけが違っても、番号が違えば別の回として重複にしない', () => {
+      expect(
+        isDuplicate('This Week in Rust 512', 'This Week in Rust 513!', 0.85)
+      ).toBe(false);
+      expect(isDuplicate('Rust Weekly 512', 'Rust Weekly #513', 0.85)).toBe(
+        false
+      );
+      expect(
+        isDuplicate(
+          '第12回 Kubernetes勉強会',
+          '【第13回】Kubernetes勉強会',
+          0.85
+        )
+      ).toBe(false);
+    });
+
+    it('ピリオド区切りの日付は、0 埋めだけが違えば同じ日付として重複と判定する', () => {
+      expect(
+        isDuplicate('技術ニュース 2026.11.09', '技術ニュース 2026.11.9', 0.85)
+      ).toBe(true);
+      expect(
+        isDuplicate('技術ニュース 2026.11.09', '技術ニュース 2026.11.10', 0.85)
+      ).toBe(false);
+    });
+
     it('前編・後編・その2 だけが違うタイトルは、別の回として重複にしない', () => {
       expect(
         isDuplicate(

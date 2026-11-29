@@ -354,6 +354,11 @@ export interface CountParams extends ListFilterParams {
 export async function fetchTotalCount(params: CountParams): Promise<number> {
   const isUserScopedCount =
     params.readFilter === 'read' || params.readFilter === 'unread';
+  // 既読・未読の件数は、利用者が記事を読むたびに変わる。キャッシュすると、既読にした後も古い件数が
+  // 返り、毎回取り直す記事の一覧と食い違う。キャッシュを通さずに数える（/api/articles の handlers/get.ts と同じ）
+  if (isUserScopedCount) {
+    return prisma.article.count({ where: { ...params.where } });
+  }
   const countCacheKey = countCache.generateCacheKey('articles:count', {
     params: {
       sources: params.normalizedSources,

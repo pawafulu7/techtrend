@@ -204,18 +204,20 @@ export class HackerNewsFetcher extends BaseFetcher {
         tags.add('Vue');
       }
 
-      // テクノロジー分野（OpenAI・GenAI は以前の部分一致でも当たっていたので残す）
+      // テクノロジー分野。AI・GenAI・ML は大文字小文字を問わず語として照合する（Claude.ai・Character.ai の
+      // ような小文字の名前にも当て、said・email・HTML の一部には当てない）。OpenAI・GenAI は以前の部分一致でも当たっていた。
+      // ML は小文字の語として照合する（複数形を許すと MLS に当たる）
       if (
-        hasExactWord(title, 'AI') ||
+        hasWord(lowerTitle, 'AI') ||
         hasWord(lowerTitle, 'openai') ||
-        hasExactWord(title, 'GenAI') ||
+        hasWord(lowerTitle, 'genai') ||
         lowerTitle.includes('artificial intelligence')
       ) {
         tags.add('AI');
       }
       if (
         lowerTitle.includes('machine learning') ||
-        hasExactWord(title, 'ML')
+        hasWord(lowerTitle, 'ml')
       ) {
         tags.add('Machine Learning');
       }

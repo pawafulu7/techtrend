@@ -131,6 +131,16 @@ async function postHandler(
     }
     const { articleId } = parseResult.data;
 
+    // 記事の存在確認。非表示の記事は無いものとして扱う（閲覧の記録 POST /api/article-views・
+    // お気に入りの登録と同じ。同じ ArticleView の行を書くので、こちらだけ通すと非表示の記事の行ができる）
+    const article = await prisma.article.findUnique({
+      where: { id: articleId },
+      select: { id: true, isHidden: true },
+    });
+    if (!article || article.isHidden) {
+      return NextResponse.json({ error: 'Article not found' }, { status: 404 });
+    }
+
     // Upsert: 既存のレコードがあれば更新、なければ作成
     const articleView = await prisma.articleView.upsert({
       where: {

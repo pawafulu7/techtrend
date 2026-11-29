@@ -109,8 +109,14 @@ function isVersionOnlyDifference(title1: string, title2: string): boolean {
   // normalizeJapanese は全角数字を半角にするが全角ピリオドは残すので、版番号の中の「．」も半角にする
   const norm1 = normalizeJapanese(title1).replace(/．/g, '.');
   const norm2 = normalizeJapanese(title2).replace(/．/g, '.');
-  const versions1 = [...norm1.matchAll(VERSION_PATTERN)].map((m) => m[1]);
-  const versions2 = [...norm2.matchAll(VERSION_PATTERN)].map((m) => m[1]);
+  // 区切りごとの 0 埋めはそろえる（2026.11.09 と 2026.11.9 は同じ日付。版番号として違うとはみなさない）
+  const unpad = (version: string) => version.replace(/(^|\.)0+(?=\d)/g, '$1');
+  const versions1 = [...norm1.matchAll(VERSION_PATTERN)].map((m) =>
+    unpad(m[1])
+  );
+  const versions2 = [...norm2.matchAll(VERSION_PATTERN)].map((m) =>
+    unpad(m[1])
+  );
   if (versions1.length === 0 || versions2.length === 0) return false;
   return (
     norm1.replace(VERSION_PATTERN, 'VERSION') ===
@@ -206,7 +212,19 @@ function isSequenceOnlyDifference(title1: string, title2: string): boolean {
   if (sequenceTokens(norm1) === sequenceTokens(norm2)) return false;
   const rest = (text: string) =>
     text.replace(SEQUENCE_TOKEN, ' ').replace(/\s+/g, ' ').trim();
-  return rest(norm1) === rest(norm2);
+  if (rest(norm1) === rest(norm2)) return true;
+  // 番号の飾りや記号だけが違う続きの回（「512」と「#513!」、「第12回 〜」と「【第13回】〜」）も別の回にする。
+  // 記号と空白はすべて除いて比べる（normalizeJapanese は【】を空白にせずに消すので、空白の有無も揃わない）。
+  // ただし番号の数が同じときだけ。見出しを縮めて番号の塊ごと消した同じ記事（「〜 on Ubuntu 22.04: 〜」と
+  // 「〜 on Ubuntu: 〜」）まで別の回にしないように
+  const countTokens = (text: string) =>
+    (text.match(SEQUENCE_TOKEN) ?? []).length;
+  const letters = (text: string) =>
+    text.replace(SEQUENCE_TOKEN, '').replace(/[^\p{L}\p{N}]/gu, '');
+  return (
+    countTokens(norm1) === countTokens(norm2) &&
+    letters(norm1) === letters(norm2)
+  );
 }
 
 // 総合的な重複判定

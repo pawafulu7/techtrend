@@ -131,6 +131,10 @@ describe('HackerNewsFetcher', () => {
       // 以前の部分一致で付いていた AI のタグを落とさない（GenAI・複数形の AIs）
       ['GenAI Image Editing Showdown', 'AI'],
       ['We let AIs run radio stations', 'AI'],
+      // AI・GenAI・ML は大文字小文字を問わない（Claude.ai のような小文字の名前）
+      ['Claude.ai unavailable and elevated errors on the API', 'AI'],
+      ['Genai tools for designers', 'AI'],
+      ['2 years of ml vs 1 month of prompting', 'Machine Learning'],
       // 続けて書いた名前（ReactJS・VueJS）と、js で終わるライブラリの名前
       ['ReactJS performance guide', 'React'],
       ['VueJS 4 is out', 'Vue'],

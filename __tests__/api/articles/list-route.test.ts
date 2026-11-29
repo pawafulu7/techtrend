@@ -224,6 +224,27 @@ describe('/api/articles/list', () => {
     );
   });
 
+  // 既読・未読の件数は利用者が記事を読むたびに変わる。キャッシュすると、既読にした後も古い件数が返る
+  it('既読・未読の絞り込みでは、件数のキャッシュを通さずに数える', async () => {
+    const { getSession } = jest.requireMock('@/lib/auth/get-session');
+    getSession.mockResolvedValueOnce({ user: { id: 'user-1' } });
+    mockPrisma.article.count = jest.fn().mockResolvedValue(3);
+    mockPrisma.article.findMany = jest.fn().mockResolvedValue([]);
+    mockGenerateCacheKey.mockClear();
+
+    const response = await GET(
+      new NextRequest(
+        'http://localhost:3000/api/articles/list?readFilter=unread&page=2'
+      )
+    );
+
+    expect(response.status).toBe(200);
+    expect(mockPrisma.article.count).toHaveBeenCalledTimes(1);
+    expect(
+      mockGenerateCacheKey.mock.calls.some(([base]) => base === 'articles:count')
+    ).toBe(false);
+  });
+
   it('とても大きい page は 500 にせず上限（10000）で切る', async () => {
     mockPrisma.article.count = jest.fn().mockResolvedValue(0);
     mockPrisma.article.findMany = jest.fn().mockResolvedValue([]);
