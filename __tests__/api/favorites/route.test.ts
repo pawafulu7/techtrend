@@ -146,8 +146,12 @@ describe('/api/favorites', () => {
         totalPages: 1,
       });
 
+      // 非表示にした記事は件数にも一覧にも入れない
+      expect(prismaMock.favorite.count).toHaveBeenCalledWith({
+        where: { userId: 'test-user-id', article: { isHidden: false } },
+      });
       expect(prismaMock.favorite.findMany).toHaveBeenCalledWith({
-        where: { userId: 'test-user-id' },
+        where: { userId: 'test-user-id', article: { isHidden: false } },
         include: {
           article: {
             select: {
@@ -200,6 +204,25 @@ describe('/api/favorites', () => {
           skip: 10,
           take: 10,
         })
+      );
+    });
+
+    it.each([
+      ['page=0', 'page=0&limit=10', { skip: 0, take: 10 }],
+      ['数字でない page', 'page=abc', { skip: 0, take: 20 }],
+      ['limit の上限（100）を超える', 'limit=100000', { skip: 0, take: 100 }],
+      ['limit=0', 'limit=0', { skip: 0, take: 20 }],
+    ])('%s は 500 にせず範囲内に丸める', async (_label, query, expected) => {
+      prismaMock.favorite.findMany.mockResolvedValue([]);
+      prismaMock.favorite.count.mockResolvedValue(0);
+
+      const response = await GET(
+        new NextRequest(`http://localhost/api/favorites?${query}`)
+      );
+
+      expect(response.status).toBe(200);
+      expect(prismaMock.favorite.findMany).toHaveBeenCalledWith(
+        expect.objectContaining(expected)
       );
     });
 

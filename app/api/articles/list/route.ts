@@ -91,7 +91,6 @@ export async function GET(request: NextRequest) {
     const excludeUnprocessed =
       searchParams.get('excludeUnprocessed') === 'true';
     const includeUserData = searchParams.get('includeUserData') === 'true';
-    const totalParam = searchParams.get('total'); // Quick Win 2: Skip COUNT on page >1
     const bypassFavoriteL1 = Boolean(request.cookies.get('tt_fav_bust')?.value);
     const excludeLowQuality = searchParams.get('excludeLowQuality') === 'true';
     const includeOffTopic = searchParams.get('includeOffTopic') === 'true';
@@ -311,7 +310,7 @@ export async function GET(request: NextRequest) {
       // Apply cursor-based pagination if cursor provided
       let hasPreviousPage = false;
 
-      // Get count and articles in parallel (Quick Win 2+3: 50-100ms improvement)
+      // 件数と記事を並べて取る（件数は件数のキャッシュに当たれば数えない）
       const countPromise = fetchTotalCount({
         where,
         normalizedSources,
@@ -327,10 +326,6 @@ export async function GET(request: NextRequest) {
         readFilter,
         category,
         userId,
-        useCursor,
-        page,
-        limit,
-        totalParam,
         excludeUnprocessed,
         excludeLowQuality,
         includeOffTopic,

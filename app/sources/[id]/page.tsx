@@ -36,7 +36,9 @@ async function getSourceDetail(id: string): Promise<SourceDetail | null> {
     where: { id },
   });
 
-  if (!source) {
+  // 無効にしたソースは無いものとして扱う。ソースの記事の一覧と件数は、一覧・集計と同じく
+  // 無効なソースを除く経路（lib/database/enabled-source-filter.ts。例外は単一の記事・お気に入り・履歴だけ）
+  if (!source || !source.enabled) {
     return null;
   }
 

@@ -114,7 +114,11 @@ describe('buildHomeArticleFilters', () => {
     const build = (selectedCategories: string[]) =>
       buildHomeArticleFilters({
         searchParams: new URLSearchParams(''),
-        personalization: { filterEnabled: true, selectedCategories, periodMonths: 6 },
+        personalization: {
+          filterEnabled: true,
+          selectedCategories,
+          periodMonths: 6,
+        },
       }).categoryIds;
 
     expect(build(['c2', 'c1'])).toBe('c1,c2');
@@ -146,9 +150,9 @@ describe('buildHomeArticleFilters', () => {
         personalization: NO_PERSONALIZATION,
       });
 
-    expect(build(`sourceId=${HUGGINGFACE_PAPERS_SOURCE_ID}`)).not.toHaveProperty(
-      'sourceId'
-    );
+    expect(
+      build(`sourceId=${HUGGINGFACE_PAPERS_SOURCE_ID}`)
+    ).not.toHaveProperty('sourceId');
     expect(build('sourceId=zenn').sourceId).toBe('zenn');
   });
 
@@ -214,16 +218,14 @@ describe('buildArticlesRequest', () => {
     expect(read.searchParams.get('includeUserData')).toBe('true');
   });
 
-  it('総件数は2ページ目以降だけ送り、軽量モードは指定のときだけ付ける', () => {
-    const first = buildArticlesRequest({}, { page: 1, total: 100 });
+  it('総件数は送らず（サーバーが数える）、軽量モードは指定のときだけ付ける', () => {
+    const first = buildArticlesRequest({}, { page: 1 });
     expect(first.searchParams.has('total')).toBe(false);
     expect(first.searchParams.has('lightweight')).toBe(false);
 
-    const second = buildArticlesRequest(
-      {},
-      { page: 2, total: 100, lightweight: true }
-    );
-    expect(second.searchParams.get('total')).toBe('100');
+    const second = buildArticlesRequest({}, { page: 2, lightweight: true });
+    expect(second.searchParams.has('total')).toBe(false);
+    expect(second.searchParams.get('page')).toBe('2');
     expect(second.searchParams.get('lightweight')).toBe('true');
   });
 });

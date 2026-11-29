@@ -295,6 +295,10 @@ export function normalizeSearchForCacheKey(search: string | null): string {
 
 /**
  * Normalize sources string for cache key consistency
+ *
+ * ソース ID は大文字小文字を変えない。検索の条件（applySourceFilter）は送られた ID のまま DB と
+ * 大文字小文字を区別して照合するので、キーだけ小文字にすると、大文字で送った要求の結果（0 件など）が
+ * 正しい要求と同じキーに入ってしまう。そろえるのは、結果の変わらない空白・重複・順序だけ
  */
 export function normalizeSourcesForCacheKey(
   sources: string | null,
@@ -305,29 +309,22 @@ export function normalizeSourcesForCacheKey(
     if (trimmedLower === 'all' || trimmedLower === 'none') {
       return trimmedLower;
     }
-    const sourceIds = [
-      ...new Set(parseSourceIds(sources, null).map((id) => id.toLowerCase())),
-    ].sort();
+    const sourceIds = [...new Set(parseSourceIds(sources, null))].sort();
     return sourceIds.length > 0 ? sourceIds.join(',') : 'all';
   }
-  const sourceIds = parseSourceIds(null, sourceId).map((id) =>
-    id.toLowerCase()
-  );
+  const sourceIds = parseSourceIds(null, sourceId);
   return sourceIds.length > 0 ? sourceIds[0] : 'all';
 }
 
 /**
  * Normalize excludeSources string for cache key consistency
+ * （大文字小文字を変えない理由は normalizeSourcesForCacheKey と同じ）
  */
 export function normalizeExcludeSourcesForCacheKey(
   excludeSources: string | null
 ): string {
   if (!excludeSources) return 'none';
-  const ids = [
-    ...new Set(
-      parseSourceIds(excludeSources, null).map((id) => id.toLowerCase())
-    ),
-  ].sort();
+  const ids = [...new Set(parseSourceIds(excludeSources, null))].sort();
   return ids.length > 0 ? ids.join(',') : 'none';
 }
 
@@ -338,14 +335,12 @@ export interface CountParams extends ListFilterParams {
   normalizedExcludeSources: string;
   normalizedSearch: string;
   userId: string | undefined;
-  useCursor: boolean;
-  page: number;
-  limit: number;
-  totalParam: string | null;
 }
 
 /**
- * Fetch total count with caching and client-provided total optimization
+ * 総件数を件数のキャッシュから返し、無ければ数えて入れる。
+ * 利用者が送った総件数（以前の ?total=）は使わない。その件数で作った応答が、利用者を区別しない
+ * 一覧のキャッシュに入り、全員のページ数を変えてしまうため（小さい値なら無限スクロールが途中で止まる）
  */
 export async function fetchTotalCount(params: CountParams): Promise<number> {
   const isUserScopedCount =
@@ -370,17 +365,6 @@ export async function fetchTotalCount(params: CountParams): Promise<number> {
       includeOffTopic: params.includeOffTopic ? 'true' : 'false',
     },
   });
-
-  // Quick Win 2: Use client-provided total only for offset pagination page >1
-  if (!params.useCursor && params.page > 1 && params.totalParam) {
-    const parsedTotal = Number.parseInt(params.totalParam, 10);
-    if (
-      !Number.isNaN(parsedTotal) &&
-      parsedTotal >= (params.page - 1) * params.limit
-    ) {
-      return parsedTotal;
-    }
-  }
 
   let cachedCount: number | null = null;
   try {

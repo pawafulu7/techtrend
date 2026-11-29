@@ -5,6 +5,7 @@ import {
   type WithUserValidationContext,
 } from '@/lib/middleware/with-user-validation';
 import logger from '@/lib/logger';
+import { parsePageParams } from '@/lib/pagination/page-params';
 
 const baseArticleSelect = {
   id: true,
@@ -30,20 +31,20 @@ async function getHandler(
 
   try {
     const { searchParams } = new URL(request.url);
-    const page = parseInt(searchParams.get('page') || '1');
-    const limit = parseInt(searchParams.get('limit') || '20');
-    const skip = (page - 1) * limit;
+    const { page, limit, skip } = parsePageParams(searchParams);
 
     const includeRelations = searchParams.get('includeRelations') === 'true';
     const lightweight = searchParams.get('lightweight') === 'true';
 
+    // 非表示にした記事は出さない（記事の取得 GET /api/articles/[id] は 404 にしている）。
+    // 無効なソースの記事は、本人のお気に入りでは残す（lib/database/enabled-source-filter.ts のユーザーの決定）
+    const where = { userId: validatedUser.id, article: { isHidden: false } };
+
     // Execute count and findMany in transaction for consistency
     const [total, favorites] = await prisma.$transaction([
-      prisma.favorite.count({
-        where: { userId: validatedUser.id },
-      }),
+      prisma.favorite.count({ where }),
       prisma.favorite.findMany({
-        where: { userId: validatedUser.id },
+        where,
         include: lightweight
           ? {
               article: {

@@ -167,6 +167,9 @@ function parseQueryParams(request: NextRequest): ParsedQueryParams {
   const normalizedSearch = searchCacheKey(search);
 
   // Normalize sources for cache key (trim first, then filter empty, then lowercase)
+  // sources は検索の条件でも小文字にしてから解決する（lib/query-builder.ts の withSourceFilter）ので小文字にそろえる。
+  // sourceId は条件で送られたまま照合するので、キーも送られたままにする（小文字にすると、大文字で送った
+  // 要求の 0 件の結果が、正しい要求と同じキーに入る）
   const normalizedSources = sources
     ? sources
         .split(',')
@@ -175,7 +178,7 @@ function parseQueryParams(request: NextRequest): ParsedQueryParams {
         .map((id) => id.toLowerCase())
         .sort()
         .join(',')
-    : sourceId?.toLowerCase() || 'all';
+    : sourceId || 'all';
 
   const pagination: PaginationParams = {
     page,
@@ -247,7 +250,7 @@ function buildCacheParams(
     sortBy: pagination.sortBy,
     sortOrder: pagination.sortOrder,
     sources: normalizedSources,
-    sourceId: filters.sourceId?.toLowerCase(),
+    sourceId: filters.sourceId,
     excludeSources: filters.excludeSources,
     tag: filters.tag,
     tags: filters.tags,

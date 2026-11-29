@@ -150,16 +150,31 @@ describe('/api/article-views', () => {
         totalPages: 1,
       });
 
-      // 90日以内の履歴のみ取得することを確認
+      // 90日以内の履歴のみ取得し、非表示にした記事は件数にも一覧にも入れないことを確認
+      const expectedWhere = {
+        userId: 'test-user-id',
+        viewedAt: { gte: expect.any(Date) },
+        article: { isHidden: false },
+      };
+      expect(prismaMock.articleView.count).toHaveBeenCalledWith({
+        where: expectedWhere,
+      });
       expect(prismaMock.articleView.findMany).toHaveBeenCalledWith(
-        expect.objectContaining({
-          where: expect.objectContaining({
-            userId: 'test-user-id',
-            viewedAt: expect.objectContaining({
-              gte: expect.any(Date),
-            }),
-          }),
-        })
+        expect.objectContaining({ where: expectedWhere })
+      );
+    });
+
+    it('page=0 や上限を超える limit は 500 にせず範囲内に丸める', async () => {
+      prismaMock.articleView.findMany.mockResolvedValue([]);
+      prismaMock.articleView.count.mockResolvedValue(0);
+
+      const response = await GET(
+        new NextRequest('http://localhost/api/article-views?page=0&limit=100000')
+      );
+
+      expect(response.status).toBe(200);
+      expect(prismaMock.articleView.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({ skip: 0, take: 100 })
       );
     });
 
@@ -254,6 +269,7 @@ describe('/api/article-views', () => {
 
       expect(prismaMock.article.findUnique).toHaveBeenCalledWith({
         where: { id: 'article1' },
+        select: { id: true, isHidden: true },
       });
       expect(prismaMock.articleView.upsert).toHaveBeenCalledWith({
         where: {
@@ -336,6 +352,25 @@ describe('/api/article-views', () => {
       expect(response.status).toBe(404);
       const data = await response.json();
       expect(data.error).toBe('Article not found');
+      expect(prismaMock.articleView.upsert).not.toHaveBeenCalled();
+    });
+
+    it('非表示の記事は無いものとして 404 を返し、記録しない', async () => {
+      prismaMock.article.findUnique.mockResolvedValue({
+        ...mockArticle,
+        isHidden: true,
+      });
+
+      const response = await POST(
+        new NextRequest('http://localhost/api/article-views', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'Origin': 'http://localhost' },
+          body: JSON.stringify({ articleId: 'article1' }),
+        })
+      );
+
+      expect(response.status).toBe(404);
+      expect((await response.json()).error).toBe('Article not found');
       expect(prismaMock.articleView.upsert).not.toHaveBeenCalled();
     });
 

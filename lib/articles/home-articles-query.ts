@@ -166,8 +166,6 @@ export function nextArticlesPageParam(lastPage: {
 
 export interface ArticlesRequestOptions {
   page: number;
-  /** 前のページで得た総件数（page > 1 で COUNT を省くため） */
-  total?: number;
   /** モバイル・低速回線向けの軽量モード */
   lightweight?: boolean;
 }
@@ -178,7 +176,7 @@ export interface ArticlesRequestOptions {
  */
 export function buildArticlesRequest(
   normalizedFilters: ArticleFilters,
-  { page, total, lightweight }: ArticlesRequestOptions
+  { page, lightweight }: ArticlesRequestOptions
 ): {
   endpoint: '/api/articles' | '/api/articles/list';
   searchParams: URLSearchParams;
@@ -193,11 +191,6 @@ export function buildArticlesRequest(
 
   searchParams.set('page', String(page));
   searchParams.set('limit', String(ARTICLES_PAGE_LIMIT));
-
-  // page > 1の場合、前回のレスポンスから総件数を送信（COUNTクエリスキップ用）
-  if (page > 1 && total) {
-    searchParams.set('total', String(total));
-  }
 
   if (lightweight) {
     searchParams.set('lightweight', 'true');
