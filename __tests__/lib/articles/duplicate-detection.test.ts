@@ -268,6 +268,24 @@ describe('duplicate-detection', () => {
       ).toBe(true);
     });
 
+    // 「その」の後ろの漢数字も、ほかの漢数字と同じ範囲（〇・百・千を含む）で読む
+    it('「その二百」と「その200」は同じ回、「その200」と「その201」は別の回', () => {
+      expect(
+        isDuplicate(
+          'Claude Code 入門 その二百',
+          'Claude Code 入門 その200',
+          0.85
+        )
+      ).toBe(true);
+      expect(
+        isDuplicate(
+          'Claude Code 入門 その200',
+          'Claude Code 入門 その201',
+          0.85
+        )
+      ).toBe(false);
+    });
+
     // 短い題は文字の類似度が低いので、最後の比較で番号の書き方をそろえて同じ回にする
     it('短い題でも、番号の書き方だけが違えば同じ回として重複と判定する', () => {
       expect(isDuplicate('第十二回', '第12回', 0.85)).toBe(true);
