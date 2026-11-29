@@ -218,8 +218,11 @@ export class ZennExtendedFetcher extends BaseFetcher {
         'azure',
       ];
 
+      // - で区切った語で照合する（部分一致だと google-drive・category の go に当たる）。
+      // nextjs・nodejs・vuejs のように js を続けて書いた語も当てる
+      const slugWords = new Set(slug.split('-'));
       for (const keyword of techKeywords) {
-        if (slug.includes(keyword)) {
+        if (slugWords.has(keyword) || slugWords.has(`${keyword}js`)) {
           tags.push(keyword);
         }
       }

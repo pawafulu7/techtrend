@@ -9,6 +9,7 @@ import { ContentEnricherFactory } from '@/lib/enrichers';
 import { classifyEnrichmentError } from '@/lib/enrichers/error-classifier';
 import { normalizeTagInput } from '@/lib/tags/tag-input-normalizer';
 import logger from '@/lib/logger';
+import { hasWord } from './keyword-match';
 
 interface MediumItem {
   title?: string;
@@ -261,28 +262,29 @@ export class MediumEngineeringFetcher extends BaseFetcher {
       const lowerTitle = title.toLowerCase();
 
       // プログラミング言語
-      if (lowerTitle.includes('javascript') || lowerTitle.includes('js')) {
+      // 短い語は語として照合する（部分一致だと ios が scenarios に、swift が swiftly に当たる。keyword-match.ts）
+      if (lowerTitle.includes('javascript') || hasWord(lowerTitle, 'js')) {
         tags.add('JavaScript');
       }
       if (lowerTitle.includes('python')) {
         tags.add('Python');
       }
-      if (lowerTitle.includes('java') && !lowerTitle.includes('javascript')) {
+      if (hasWord(lowerTitle, 'java')) {
         tags.add('Java');
       }
       if (lowerTitle.includes('kotlin')) {
         tags.add('Kotlin');
       }
-      if (lowerTitle.includes('swift')) {
+      if (hasWord(lowerTitle, 'swift')) {
         tags.add('Swift');
       }
-      if (lowerTitle.includes('react')) {
+      if (hasWord(lowerTitle, 'react')) {
         tags.add('React');
       }
       if (lowerTitle.includes('android')) {
         tags.add('Android');
       }
-      if (lowerTitle.includes('ios')) {
+      if (hasWord(lowerTitle, 'ios')) {
         tags.add('iOS');
       }
 

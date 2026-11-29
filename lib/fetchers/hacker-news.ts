@@ -3,6 +3,7 @@ import { CreateArticleInput, FetchResult } from '@/types';
 import { Source } from '@/lib/prisma-exports';
 import { isUrlFromDomain } from '@/lib/utils/url/url-validator';
 import { fetchWithTimeout } from '../utils/fetch-with-timeout';
+import { hasExactWord, hasWord } from './keyword-match';
 
 interface HackerNewsStory {
   id: number;
@@ -18,7 +19,7 @@ interface HackerNewsStory {
 
 export class HackerNewsFetcher extends BaseFetcher {
   private apiBase = 'https://hacker-news.firebaseio.com/v0';
-  
+
   constructor(source: Source) {
     super(source);
   }
@@ -30,16 +31,19 @@ export class HackerNewsFetcher extends BaseFetcher {
     // 30日前の日付を計算
     const thirtyDaysAgo = new Date();
     thirtyDaysAgo.setDate(thirtyDaysAgo.getDate() - 30);
-    
+
     // 現在日時を取得（未来日付フィルタ用）
     const now = new Date();
 
     try {
       // Top storiesのIDを取得（最大500件）
-      const topStoriesResponse = await fetchWithTimeout(`${this.apiBase}/topstories.json`, {
-        sourceName: 'Hacker News',
-      });
-      const topStoryIds = await topStoriesResponse.json() as number[];
+      const topStoriesResponse = await fetchWithTimeout(
+        `${this.apiBase}/topstories.json`,
+        {
+          sourceName: 'Hacker News',
+        }
+      );
+      const topStoryIds = (await topStoriesResponse.json()) as number[];
 
       // 最初の30件のみ処理
       const storyIdsToFetch = topStoryIds.slice(0, 30);
@@ -47,39 +51,42 @@ export class HackerNewsFetcher extends BaseFetcher {
       // 各ストーリーの詳細を取得
       for (const storyId of storyIdsToFetch) {
         try {
-          const storyResponse = await fetchWithTimeout(`${this.apiBase}/item/${storyId}.json`, {
-            sourceName: 'Hacker News',
-          });
-          const story = await storyResponse.json() as HackerNewsStory;
-          
+          const storyResponse = await fetchWithTimeout(
+            `${this.apiBase}/item/${storyId}.json`,
+            {
+              sourceName: 'Hacker News',
+            }
+          );
+          const story = (await storyResponse.json()) as HackerNewsStory;
+
           // storyタイプでURLがあるものだけ処理
           if (story.type !== 'story' || !story.url || !story.title) {
             continue;
           }
-          
+
           // Hacker News自身のディスカッションページは除外
           if (story.url.startsWith('https://news.ycombinator.com/')) {
             continue;
           }
-          
+
           const publishedAt = new Date(story.time * 1000);
-          
+
           // 30日以内かつ未来でない記事のみ処理
           if (publishedAt < thirtyDaysAgo || publishedAt > now) {
             continue;
           }
-          
+
           // スコアが低い記事は除外（品質フィルタ）
           if (story.score < 50) {
             continue;
           }
-          
+
           const content = story.text || '';
           const thumbnail = undefined;
-          
+
           // タグの生成
           const tags = this.generateHackerNewsTags(story.title, story.url);
-          
+
           const article: CreateArticleInput = {
             title: this.sanitizeText(story.title),
             url: this.normalizeUrl(story.url),
@@ -106,21 +113,27 @@ export class HackerNewsFetcher extends BaseFetcher {
           article.metadata = {
             hnScore: story.score,
             hnComments: story.descendants || 0,
-            hnUser: story.by
+            hnUser: story.by,
           };
 
           articles.push(article);
-          
+
           // レート制限対策（APIコールの間に短い待機）
-          await new Promise(resolve => setTimeout(resolve, 100));
-          
+          await new Promise((resolve) => setTimeout(resolve, 100));
         } catch (_error) {
-          errors.push(new Error(`Failed to fetch story ${storyId}: ${_error instanceof Error ? _error.message : String(_error)}`));
+          errors.push(
+            new Error(
+              `Failed to fetch story ${storyId}: ${_error instanceof Error ? _error.message : String(_error)}`
+            )
+          );
         }
       }
-      
     } catch (_error) {
-      errors.push(new Error(`Failed to fetch Hacker News top stories: ${_error instanceof Error ? _error.message : String(_error)}`));
+      errors.push(
+        new Error(
+          `Failed to fetch Hacker News top stories: ${_error instanceof Error ? _error.message : String(_error)}`
+        )
+      );
     }
 
     // 日付順にソートして返す
@@ -155,42 +168,56 @@ export class HackerNewsFetcher extends BaseFetcher {
     } catch {
       // Invalid URL - skip domain-based tags
     }
-    
-    // タイトルベースのタグ
+
+    // タイトルベースのタグ。短い語は語として照合する（部分一致だと go が Google に、ai が said に当たる。
+    // lib/fetchers/keyword-match.ts）。長くて紛れの無い語は部分一致のまま（PostgreSQL の sql など）
     if (title) {
       const lowerTitle = title.toLowerCase();
-      
+
       // プログラミング言語
-      if (lowerTitle.includes('javascript') || lowerTitle.includes('js')) {
+      if (lowerTitle.includes('javascript') || hasWord(lowerTitle, 'js')) {
         tags.add('JavaScript');
       }
       if (lowerTitle.includes('python')) {
         tags.add('Python');
       }
-      if (lowerTitle.includes('rust')) {
+      if (hasWord(lowerTitle, 'rust')) {
         tags.add('Rust');
       }
-      if (lowerTitle.includes('go') || lowerTitle.includes('golang')) {
+      // 小文字の go は英語の動詞なので、大文字の Go だけを当てる
+      if (hasExactWord(title, 'Go') || lowerTitle.includes('golang')) {
         tags.add('Go');
       }
       if (lowerTitle.includes('typescript')) {
         tags.add('TypeScript');
       }
-      if (lowerTitle.includes('react')) {
+      if (hasWord(lowerTitle, 'react')) {
         tags.add('React');
       }
-      if (lowerTitle.includes('vue')) {
+      if (hasWord(lowerTitle, 'vue')) {
         tags.add('Vue');
       }
-      
-      // テクノロジー分野
-      if (lowerTitle.includes('ai') || lowerTitle.includes('artificial intelligence')) {
+
+      // テクノロジー分野（OpenAI は以前の部分一致でも当たっていたので残す）
+      if (
+        hasExactWord(title, 'AI') ||
+        hasWord(lowerTitle, 'openai') ||
+        lowerTitle.includes('artificial intelligence')
+      ) {
         tags.add('AI');
       }
-      if (lowerTitle.includes('machine learning') || lowerTitle.includes('ml')) {
+      if (
+        lowerTitle.includes('machine learning') ||
+        hasExactWord(title, 'ML')
+      ) {
         tags.add('Machine Learning');
       }
-      if (lowerTitle.includes('blockchain') || lowerTitle.includes('crypto')) {
+      // crypto は語として（cryptography はセキュリティの話）
+      if (
+        lowerTitle.includes('blockchain') ||
+        hasWord(lowerTitle, 'crypto') ||
+        lowerTitle.includes('cryptocurrenc')
+      ) {
         tags.add('Blockchain');
       }
       if (lowerTitle.includes('security')) {
@@ -200,10 +227,19 @@ export class HackerNewsFetcher extends BaseFetcher {
       if (lowerTitle.includes('database') || lowerTitle.includes('sql')) {
         tags.add('Database');
       }
-      if (lowerTitle.includes('devops') || lowerTitle.includes('kubernetes') || lowerTitle.includes('docker')) {
+      if (
+        lowerTitle.includes('devops') ||
+        lowerTitle.includes('kubernetes') ||
+        lowerTitle.includes('docker')
+      ) {
         tags.add('DevOps');
       }
-      if (lowerTitle.includes('cloud') || lowerTitle.includes('aws') || lowerTitle.includes('gcp') || lowerTitle.includes('azure')) {
+      if (
+        lowerTitle.includes('cloud') ||
+        hasWord(lowerTitle, 'aws') ||
+        hasWord(lowerTitle, 'gcp') ||
+        lowerTitle.includes('azure')
+      ) {
         tags.add('Cloud');
       }
     }

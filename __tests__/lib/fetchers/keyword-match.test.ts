@@ -1,0 +1,41 @@
+import { hasExactWord, hasWord } from '@/lib/fetchers/keyword-match';
+
+describe('hasWord（大文字小文字を区別しない語の照合）', () => {
+  it.each([
+    ['rust 1.80 released', 'rust', true],
+    ['zero trust networking', 'rust', false],
+    ['building with node.js', 'js', true],
+    ['js is everywhere', 'js', true],
+    ['parsing json fast', 'js', false],
+    ['react server components', 'react', true],
+    ['a chain reaction', 'react', false],
+    ['new aws region', 'aws', true],
+    ['new privacy laws', 'aws', false],
+    ['ios 19 is out', 'ios', true],
+    ['testing scenarios', 'ios', false],
+    ['AI & ML', 'ai', true],
+    ['Maintainers', 'ai', false],
+  ])('%s に %s は %s', (text, word, expected) => {
+    expect(hasWord(text, word)).toBe(expected);
+  });
+
+  it('正規表現の記号を含む語も文字どおりに照合する', () => {
+    expect(hasWord('learning c++ today', 'c++')).toBe(true);
+    expect(hasWord('learning cxx today', 'c++')).toBe(false);
+  });
+});
+
+describe('hasExactWord（大文字小文字を区別する語の照合）', () => {
+  it.each([
+    ['Go 1.24 is released', 'Go', true],
+    ['Writing a compiler in Go', 'Go', true],
+    ["Let's go to the moon", 'Go', false],
+    ['Google releases new papers', 'Go', false],
+    ['A Deterministic Subexponential-Time Algorithm', 'Go', false],
+    ['AI-powered code review', 'AI', true],
+    ['Why I said no', 'AI', false],
+    ['HTML forms in 2026', 'ML', false],
+  ])('%s に %s は %s', (text, word, expected) => {
+    expect(hasExactWord(text, word)).toBe(expected);
+  });
+});

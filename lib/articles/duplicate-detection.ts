@@ -5,15 +5,15 @@
 // 日本語の正規化（全角/半角、カタカナ/ひらがなの統一）
 function normalizeJapanese(text: string): string {
   // 全角英数字を半角に変換
-  let normalized = text.replace(/[Ａ-Ｚａ-ｚ０-９]/g, (s) => 
-    String.fromCharCode(s.charCodeAt(0) - 0xFEE0)
+  let normalized = text.replace(/[Ａ-Ｚａ-ｚ０-９]/g, (s) =>
+    String.fromCharCode(s.charCodeAt(0) - 0xfee0)
   );
-  
+
   // カタカナをひらがなに変換（比較用）
   normalized = normalized.replace(/[\u30A1-\u30FA]/g, (match) =>
     String.fromCharCode(match.charCodeAt(0) - 0x60)
   );
-  
+
   // 句読点や記号を統一
   normalized = normalized
     .replace(/[「」『』【】〔〕《》〈〉]/g, '')
@@ -21,7 +21,7 @@ function normalizeJapanese(text: string): string {
     .replace(/\s+/g, ' ')
     .trim()
     .toLowerCase();
-  
+
   return normalized;
 }
 
@@ -29,7 +29,9 @@ function normalizeJapanese(text: string): string {
 function levenshteinDistance(str1: string, str2: string): number {
   const m = str1.length;
   const n = str2.length;
-  const dp: number[][] = Array(m + 1).fill(null).map(() => Array(n + 1).fill(0));
+  const dp: number[][] = Array(m + 1)
+    .fill(null)
+    .map(() => Array(n + 1).fill(0));
 
   for (let i = 0; i <= m; i++) dp[i][0] = i;
   for (let j = 0; j <= n; j++) dp[0][j] = j;
@@ -40,8 +42,8 @@ function levenshteinDistance(str1: string, str2: string): number {
         dp[i][j] = dp[i - 1][j - 1];
       } else {
         dp[i][j] = Math.min(
-          dp[i - 1][j] + 1,    // 削除
-          dp[i][j - 1] + 1,    // 挿入
+          dp[i - 1][j] + 1, // 削除
+          dp[i][j - 1] + 1, // 挿入
           dp[i - 1][j - 1] + 1 // 置換
         );
       }
@@ -52,18 +54,21 @@ function levenshteinDistance(str1: string, str2: string): number {
 }
 
 // タイトルの類似度を計算（0-1の範囲）
-export function calculateTitleSimilarity(title1: string, title2: string): number {
+export function calculateTitleSimilarity(
+  title1: string,
+  title2: string
+): number {
   const norm1 = normalizeJapanese(title1);
   const norm2 = normalizeJapanese(title2);
-  
+
   // 完全一致
   if (norm1 === norm2) return 1.0;
-  
+
   // レーベンシュタイン距離ベースの類似度
   const distance = levenshteinDistance(norm1, norm2);
   const maxLength = Math.max(norm1.length, norm2.length);
-  const similarity = 1 - (distance / maxLength);
-  
+  const similarity = 1 - distance / maxLength;
+
   return Math.max(0, similarity);
 }
 
@@ -71,25 +76,29 @@ export function calculateTitleSimilarity(title1: string, title2: string): number
 function extractKeywords(title: string): Set<string> {
   const normalized = normalizeJapanese(title);
   // 2文字以上の単語を抽出
-  const words = normalized.split(/\s+/).filter(word => word.length >= 2);
+  const words = normalized.split(/\s+/).filter((word) => word.length >= 2);
   return new Set(words);
 }
 
 // キーワードベースの類似度
-export function calculateKeywordSimilarity(title1: string, title2: string): number {
+export function calculateKeywordSimilarity(
+  title1: string,
+  title2: string
+): number {
   const keywords1 = extractKeywords(title1);
   const keywords2 = extractKeywords(title2);
-  
+
   if (keywords1.size === 0 || keywords2.size === 0) return 0;
-  
-  const intersection = new Set([...keywords1].filter(x => keywords2.has(x)));
+
+  const intersection = new Set([...keywords1].filter((x) => keywords2.has(x)));
   const union = new Set([...keywords1, ...keywords2]);
-  
+
   return intersection.size / union.size; // Jaccard係数
 }
 
 // 版番号（点を含む数字の並びと、続くプレリリースの識別子）。例: v8.1.2・8.1.0.rc1・2.0.0-beta.1
-const VERSION_PATTERN = /v?(\d+(?:\.\d+)+(?:[.-]?(?:alpha|beta|rc|pre)[.-]?\d*)?)/gi;
+const VERSION_PATTERN =
+  /v?(\d+(?:\.\d+)+(?:[.-]?(?:alpha|beta|rc|pre)[.-]?\d*)?)/gi;
 
 /**
  * 版番号だけが違うタイトルか（例: 「Rails 8.1.2 リリース」と「Rails 8.1.1 リリース」）。
@@ -104,61 +113,81 @@ function isVersionOnlyDifference(title1: string, title2: string): boolean {
   const versions2 = [...norm2.matchAll(VERSION_PATTERN)].map((m) => m[1]);
   if (versions1.length === 0 || versions2.length === 0) return false;
   return (
-    norm1.replace(VERSION_PATTERN, 'VERSION') === norm2.replace(VERSION_PATTERN, 'VERSION') &&
+    norm1.replace(VERSION_PATTERN, 'VERSION') ===
+      norm2.replace(VERSION_PATTERN, 'VERSION') &&
     versions1.join(',') !== versions2.join(',')
   );
 }
 
+// 「〜について」「〜の話」などの接尾辞（付いていても同じ記事として比べる）
+const TOPIC_SUFFIX = /(について|の話|のこと|に関して)$/;
+
+// 何番目かを表す部分。数字（号・回・連番・年・日付）と、前編・後編・その2 などの目印。
+// normalizeJapanese の後に使う（全角の数字は半角に、カタカナはひらがなになっている）
+const SEQUENCE_TOKEN =
+  /\d+|前編|中編|後編|前半|後半|上巻|中巻|下巻|その(?:\d+|[一二三四五六七八九十]+)/g;
+
+/**
+ * 何番目かだけが違うタイトルか（例: 「This Week in Rust 512」と「513」、「〜 前編」と「〜 後編」、
+ * 「〜 入門」と「〜 入門 その2」、「2026年の〜」と「2025年の〜」）。連載や号の別の回で、同じ記事ではない。
+ * 数字と目印を除いた残り（接尾辞も除く）が一致し、数字と目印の並びが違うときに true。
+ * 見出しを縮めただけの同じ記事（「Node.js v22.1 on Ubuntu 22.04: …」と「Node.js v22.1 on Ubuntu: …」）は、
+ * 残りが一致しないので false（今までどおり類似度で判定する）
+ */
+function isSequenceOnlyDifference(title1: string, title2: string): boolean {
+  const norm1 = normalizeJapanese(title1).replace(TOPIC_SUFFIX, '');
+  const norm2 = normalizeJapanese(title2).replace(TOPIC_SUFFIX, '');
+  const tokens1 = norm1.match(SEQUENCE_TOKEN) ?? [];
+  const tokens2 = norm2.match(SEQUENCE_TOKEN) ?? [];
+  if (tokens1.join(',') === tokens2.join(',')) return false;
+  const rest = (text: string) =>
+    text.replace(SEQUENCE_TOKEN, ' ').replace(/\s+/g, ' ').trim();
+  return rest(norm1) === rest(norm2);
+}
+
 // 総合的な重複判定
-export function isDuplicate(title1: string, title2: string, threshold: number = 0.8): boolean {
-  // 版だけが違うタイトルは別のリリース（文字の類似度が高くても重複にしない）
+export function isDuplicate(
+  title1: string,
+  title2: string,
+  threshold: number = 0.8
+): boolean {
+  // 版だけが違うタイトルは別のリリース、何番目かだけが違うタイトルは別の回
+  // （文字の類似度が高くても重複にしない。収集は直近の全ソースの題と比べて捨てるので、連載の続きを落とさない）
   if (isVersionOnlyDifference(title1, title2)) return false;
+  if (isSequenceOnlyDifference(title1, title2)) return false;
 
   // タイトルの類似度
   const titleSim = calculateTitleSimilarity(title1, title2);
   if (titleSim >= threshold) return true;
-  
+
   // キーワードの類似度（より厳しい閾値）
   const keywordSim = calculateKeywordSimilarity(title1, title2);
   if (keywordSim >= 0.7) return true;
-  
-  // 特定のパターンチェック
-  const patterns = [
-    // 「〜について」「〜の話」などの接尾辞を除いて比較
-    { pattern: /(について|の話|のこと|に関して)$/, replacement: '' },
-    // バージョン番号の違いを無視
-    { pattern: /v?\d+(\.\d+)*/, replacement: 'VERSION' },
-    // 年月日の違いを無視
-    { pattern: /\d{4}[\/-]\d{1,2}[\/-]\d{1,2}|\d{4}年\d{1,2}月\d{1,2}日/, replacement: 'DATE' },
-  ];
-  
-  let norm1 = normalizeJapanese(title1);
-  let norm2 = normalizeJapanese(title2);
-  
-  for (const { pattern, replacement } of patterns) {
-    norm1 = norm1.replace(pattern, replacement);
-    norm2 = norm2.replace(pattern, replacement);
-  }
-  
-  return norm1 === norm2;
+
+  // 「〜について」「〜の話」などの接尾辞を除いて比較
+  // （以前は番号と日付も置き換えて比べていたが、何番目かだけが違う組は上で別の記事にしている）
+  return (
+    normalizeJapanese(title1).replace(TOPIC_SUFFIX, '') ===
+    normalizeJapanese(title2).replace(TOPIC_SUFFIX, '')
+  );
 }
 
 // 記事グループから重複を除外
-export function removeDuplicates<T extends { title: string; publishedAt: Date | string }>(
-  articles: T[]
-): T[] {
+export function removeDuplicates<
+  T extends { title: string; publishedAt: Date | string },
+>(articles: T[]): T[] {
   const result: T[] = [];
-  
+
   for (const article of articles) {
-    const isDup = result.some(existing => 
+    const isDup = result.some((existing) =>
       isDuplicate(existing.title, article.title)
     );
-    
+
     if (!isDup) {
       result.push(article);
     }
   }
-  
+
   // 公開日時でソート（新しい順）
   return result.sort((a, b) => {
     const dateA = new Date(a.publishedAt).getTime();

@@ -8,6 +8,7 @@ import { extractContent } from '@/lib/fetchers/content-extractor';
 import { ContentEnricherFactory } from '@/lib/enrichers';
 import { normalizeTagInput } from '@/lib/tags/tag-input-normalizer';
 import logger from '@/lib/logger';
+import { hasWord } from './keyword-match';
 
 interface MozillaHacksItem {
   title?: string;
@@ -181,7 +182,8 @@ export class MozillaHacksFetcher extends BaseFetcher {
         tags.add('WebAssembly');
         tags.add('WASM');
       }
-      if (lowerTitle.includes('javascript') || lowerTitle.includes('js')) {
+      // 短い語は語として照合する（部分一致だと rust が trust に当たる。keyword-match.ts）
+      if (lowerTitle.includes('javascript') || hasWord(lowerTitle, 'js')) {
         tags.add('JavaScript');
       }
       if (lowerTitle.includes('css')) {
@@ -212,7 +214,7 @@ export class MozillaHacksFetcher extends BaseFetcher {
         tags.add('Privacy');
         tags.add('プライバシー');
       }
-      if (lowerTitle.includes('rust')) {
+      if (hasWord(lowerTitle, 'rust')) {
         tags.add('Rust');
       }
       if (lowerTitle.includes('servo')) {

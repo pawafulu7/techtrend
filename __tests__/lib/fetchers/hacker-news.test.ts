@@ -89,6 +89,50 @@ describe('HackerNewsFetcher', () => {
       expect(tags).toContain('Machine Learning');
     });
 
+    // 開発 DB の Hacker News の Go タグの多くは、Algorithm・Google などの部分一致だけで付いていた
+    it.each([
+      [
+        'A Deterministic Subexponential-Time Algorithm for the Discrete Logarithm Problem',
+        'Go',
+      ],
+      ['Google will show solo Android developers phone numbers', 'Go'],
+      ['Hard Drive pricing has gotten bad', 'Go'],
+      ['Email is still broken, and here is why', 'AI'],
+      ['Why I said no to the offer', 'AI'],
+      ['HTML forms are underrated', 'Machine Learning'],
+      ['Zero trust networking in practice', 'Rust'],
+      ['A chain reaction in the supply chain', 'React'],
+      ['New privacy laws take effect', 'Cloud'],
+      ['Cryptography for beginners', 'Blockchain'],
+    ])(
+      '題の一部に含まれるだけの語ではタグを付けない: %s（%s）',
+      (title, tag) => {
+        const tags = (fetcher as any).generateHackerNewsTags(
+          title,
+          'https://example.com'
+        );
+        expect(tags).not.toContain(tag);
+      }
+    );
+
+    it.each([
+      ['Go 1.24 is released', 'Go'],
+      ['Writing a compiler in Go', 'Go'],
+      ['OpenAI releases a new model', 'AI'],
+      ['AI-powered code review at scale', 'AI'],
+      ['Rust 1.80 released', 'Rust'],
+      ['Server components in React 20', 'React'],
+      ['Debugging a Node.js memory leak', 'JavaScript'],
+      ['AWS outage postmortem', 'Cloud'],
+      ['Scaling PostgreSQL to millions of rows', 'Database'],
+    ])('語として含むときはタグを付ける: %s（%s）', (title, tag) => {
+      const tags = (fetcher as any).generateHackerNewsTags(
+        title,
+        'https://example.com'
+      );
+      expect(tags).toContain(tag);
+    });
+
     it('should handle articles with no matching tags', () => {
       const tags = (fetcher as any).generateHackerNewsTags(
         'Some random article',
