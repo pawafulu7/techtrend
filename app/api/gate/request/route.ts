@@ -41,6 +41,7 @@ import {
   type GateRequestResult,
 } from '@/lib/auth/site-gate/request-page';
 import { getSiteGateConfig } from '@/lib/auth/site-gate/server-config';
+import type { SiteGateSettings } from '@/lib/auth/site-gate/config';
 
 export const dynamic = 'force-dynamic';
 
@@ -105,6 +106,13 @@ function resultPage(result: GateRequestResult, account?: string): Response {
   return htmlResponse(renderGateRequestResultPage(result, account));
 }
 
+/** 署名付きの Cookie を確かめた後に、申請の本体へ渡すもの */
+interface VerifiedRequestContext {
+  settings: SiteGateSettings;
+  /** 拒否の応答で Cookie に載せた、Google でログインしたアカウント */
+  signedInAccount: string;
+}
+
 async function postHandler(request: NextRequest): Promise<Response> {
   const config = getSiteGateConfig();
   if (config.kind !== 'enabled') {
@@ -126,17 +134,31 @@ async function postHandler(request: NextRequest): Promise<Response> {
   );
   if (signedInAccount === null) return resultPage('expired');
 
+  return rateLimitedSubmit(request, { settings, signedInAccount });
+}
+
+async function submitHandler(
+  request: NextRequest,
+  { settings, signedInAccount }: VerifiedRequestContext
+): Promise<Response> {
   const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
-  if (!contentType.startsWith(FORM_CONTENT_TYPE)) return resultPage('unreadable');
+  if (!contentType.startsWith(FORM_CONTENT_TYPE))
+    return resultPage('unreadable');
   const body = await readRequestTextWithLimit(request, REQUEST_MAX_BYTES);
   if (!body.ok) return resultPage('unreadable');
 
   // 申請するアドレスはフォームの値（拒否されたアカウントを入れてあり、別の Gmail アドレスに書き換えられる）。
   // 書き換えたアドレスは Google の確認を経ていない。許可しても入れるのはそのアドレスの持ち主だけ
   const form = new URLSearchParams(body.value);
-  const rawAccount = (form.get('account') ?? '').slice(0, ACCOUNT_ECHO_MAX_LENGTH);
+  const rawAccount = (form.get('account') ?? '').slice(
+    0,
+    ACCOUNT_ECHO_MAX_LENGTH
+  );
   const rawNote = form.get('note') ?? '';
-  const parsed = requestSchema.safeParse({ account: rawAccount, note: rawNote });
+  const parsed = requestSchema.safeParse({
+    account: rawAccount,
+    note: rawNote,
+  });
   if (!parsed.success) {
     // 書いた内容を残して出し直す（備考は、画面の入力欄の maxlength で止まるので通常は起きない）
     const invalid = new Set(parsed.error.issues.map((issue) => issue.path[0]));
@@ -193,7 +215,8 @@ async function postHandler(request: NextRequest): Promise<Response> {
     // 本人のアカウントが、拒否されたあとに管理者に追加されていたら、申請は置かずにログインを促す。
     // 書き換えたアドレスでは、許可済みかどうかを確かめない（access-request-store.ts。答えると、
     // Google のログインを通った人なら誰でも、任意のアドレスが許可リストにあるかを調べられる）
-    if (saved === 'already_allowed') return resultPage('already_allowed', account);
+    if (saved === 'already_allowed')
+      return resultPage('already_allowed', account);
     if (saved === 'full') {
       logger.warn(
         { event: 'gate_request.full' },
@@ -222,10 +245,17 @@ async function postHandler(request: NextRequest): Promise<Response> {
   return resultPage('received', account);
 }
 
-// 型引数を明示する（省くと withRateLimit の context の any から、引数 2 つの形に推論される）
-const guarded = withCSRFProtection<Response>(
-  withRateLimit('write:gate-request', postHandler, { resolveSession: false })
+// IP ごとの回数は、署名付きの Cookie を確かめた後に数える（postHandler の後ろ）。先に数えると、Cookie を
+// 持たない匿名の送信だけで、同じ IP（会社や携帯回線の NAT）にいる本物の申請者の枠を使い切れるため
+const rateLimitedSubmit = withRateLimit(
+  'write:gate-request',
+  (request: NextRequest, context: VerifiedRequestContext) =>
+    submitHandler(request, context),
+  { resolveSession: false }
 );
+
+// 型引数を明示する（省くと context の型から、引数 2 つの形に推論される）
+const guarded = withCSRFProtection<Response>(postHandler);
 
 /**
  * 回数の制限・CSRF の拒否・制限の確認の失敗は JSON で返る。フォームの送信の応答なので、ページに直して返す
@@ -242,7 +272,9 @@ export async function POST(request: NextRequest): Promise<Response> {
     return resultPage('unavailable');
   }
   // handler が返すのはページ（HTML）と、入口が無効なときの 404。JSON は包んでいる部品の拒否だけ
-  if (!(response.headers.get('content-type') ?? '').includes('application/json')) {
+  if (
+    !(response.headers.get('content-type') ?? '').includes('application/json')
+  ) {
     return response;
   }
   if (response.status === 429) {

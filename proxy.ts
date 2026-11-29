@@ -323,11 +323,12 @@ export async function proxy(request: NextRequest) {
 
 export const config = {
   matcher: [
-    // Match all routes except static files, fonts, and Next.js internals.
-    // /api/ は拡張子の除外から外す。外さないと /api/articles/abc.png のような動的 route の
-    // パスが proxy（ゲート・CSRF・NUL の拒否・セキュリティヘッダ）を通らない（issue #687）
-    // /_next/image は除外しない。任意の https URL を受ける画像最適化を、サイトの入口の
+    // proxy（入口・CSRF・NUL の拒否・セキュリティヘッダ）を通さないのは、ビルドの静的ファイルと favicon だけ。
+    // 拡張子では除外しない。除外すると /articles/abc.png のような動的 route のパスが入口を通らずに
+    // 返る（issue #687 は /api/ だけを直していた）。フォントと画像は /_next/static から配られ、
+    // public/ に入口の外から読む必要のあるファイルは無い
+    // /_next/image も除外しない。任意の https URL を受ける画像最適化を、サイトの入口の
     // 外に置くと第三者が変換枠を使い切れるため（Issue #718）
-    '/((?!_next/static|favicon.ico|(?!api/).*\\.(?:svg|png|jpg|jpeg|gif|webp|ico|woff|woff2)$).*)',
+    '/((?!_next/static|favicon.ico).*)',
   ],
 };
