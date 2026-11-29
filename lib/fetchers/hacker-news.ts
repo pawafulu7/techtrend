@@ -17,6 +17,97 @@ interface HackerNewsStory {
   type: string;
 }
 
+/**
+ * 題から付ける技術のタグ。保守のスクリプト（scripts/maintenance/remove-hn-substring-tags.ts）も、以前の
+ * 部分一致で付いた誤ったタグを見分けるのに使う
+ */
+export function hackerNewsTitleTags(title: string): string[] {
+  const tags = new Set<string>();
+
+  // タイトルベースのタグ。短い語は語として照合する（部分一致だと go が Google に、ai が said に当たる。
+  // lib/fetchers/keyword-match.ts）。長くて紛れの無い語は部分一致のまま（PostgreSQL の sql など）
+  if (title) {
+    const lowerTitle = title.toLowerCase();
+
+    // プログラミング言語
+    // nextjs・Yjs のように js を続けて書いたライブラリの名前も当てる（以前の部分一致では当たっていた）
+    if (
+      lowerTitle.includes('javascript') ||
+      hasWord(lowerTitle, 'js') ||
+      hasWordEndingWith(lowerTitle, 'js')
+    ) {
+      tags.add('JavaScript');
+    }
+    if (lowerTitle.includes('python')) {
+      tags.add('Python');
+    }
+    if (hasWord(lowerTitle, 'rust')) {
+      tags.add('Rust');
+    }
+    // 小文字の go は英語の動詞なので、大文字の Go だけを当てる
+    if (hasExactWord(title, 'Go') || lowerTitle.includes('golang')) {
+      tags.add('Go');
+    }
+    if (lowerTitle.includes('typescript')) {
+      tags.add('TypeScript');
+    }
+    // ReactJS・VueJS と続けて書いた名前も当てる（reaction・reacts は当てない）
+    if (hasWord(lowerTitle, 'react') || hasWord(lowerTitle, 'reactjs')) {
+      tags.add('React');
+    }
+    if (hasWord(lowerTitle, 'vue') || hasWord(lowerTitle, 'vuejs')) {
+      tags.add('Vue');
+    }
+
+    // テクノロジー分野。AI・GenAI・ML は大文字小文字を問わず語として照合する（Claude.ai・Character.ai の
+    // ような小文字の名前にも当て、said・email・HTML の一部には当てない）。OpenAI・GenAI は以前の部分一致でも当たっていた。
+    // ML は小文字の語として照合する（複数形を許すと MLS に当たる）
+    if (
+      hasWord(lowerTitle, 'AI') ||
+      hasWord(lowerTitle, 'openai') ||
+      hasWord(lowerTitle, 'genai') ||
+      lowerTitle.includes('artificial intelligence')
+    ) {
+      tags.add('AI');
+    }
+    if (lowerTitle.includes('machine learning') || hasWord(lowerTitle, 'ml')) {
+      tags.add('Machine Learning');
+    }
+    // crypto は語として（cryptography はセキュリティの話）
+    if (
+      lowerTitle.includes('blockchain') ||
+      hasWord(lowerTitle, 'crypto') ||
+      lowerTitle.includes('cryptocurrenc')
+    ) {
+      tags.add('Blockchain');
+    }
+    if (lowerTitle.includes('security')) {
+      tags.add('Security');
+      tags.add('セキュリティ');
+    }
+    if (lowerTitle.includes('database') || lowerTitle.includes('sql')) {
+      tags.add('Database');
+    }
+    if (
+      lowerTitle.includes('devops') ||
+      lowerTitle.includes('kubernetes') ||
+      lowerTitle.includes('docker')
+    ) {
+      tags.add('DevOps');
+    }
+    if (
+      lowerTitle.includes('cloud') ||
+      hasWord(lowerTitle, 'aws') ||
+      hasWord(lowerTitle, 'gcp') ||
+      lowerTitle.includes('azure')
+    ) {
+      tags.add('Cloud');
+    }
+  }
+
+  return Array.from(tags);
+}
+
 export class HackerNewsFetcher extends BaseFetcher {
   private apiBase = 'https://hacker-news.firebaseio.com/v0';
 
@@ -169,88 +260,9 @@ export class HackerNewsFetcher extends BaseFetcher {
       // Invalid URL - skip domain-based tags
     }
 
-    // タイトルベースのタグ。短い語は語として照合する（部分一致だと go が Google に、ai が said に当たる。
-    // lib/fetchers/keyword-match.ts）。長くて紛れの無い語は部分一致のまま（PostgreSQL の sql など）
-    if (title) {
-      const lowerTitle = title.toLowerCase();
-
-      // プログラミング言語
-      // nextjs・Yjs のように js を続けて書いたライブラリの名前も当てる（以前の部分一致では当たっていた）
-      if (
-        lowerTitle.includes('javascript') ||
-        hasWord(lowerTitle, 'js') ||
-        hasWordEndingWith(lowerTitle, 'js')
-      ) {
-        tags.add('JavaScript');
-      }
-      if (lowerTitle.includes('python')) {
-        tags.add('Python');
-      }
-      if (hasWord(lowerTitle, 'rust')) {
-        tags.add('Rust');
-      }
-      // 小文字の go は英語の動詞なので、大文字の Go だけを当てる
-      if (hasExactWord(title, 'Go') || lowerTitle.includes('golang')) {
-        tags.add('Go');
-      }
-      if (lowerTitle.includes('typescript')) {
-        tags.add('TypeScript');
-      }
-      // ReactJS・VueJS と続けて書いた名前も当てる（reaction・reacts は当てない）
-      if (hasWord(lowerTitle, 'react') || hasWord(lowerTitle, 'reactjs')) {
-        tags.add('React');
-      }
-      if (hasWord(lowerTitle, 'vue') || hasWord(lowerTitle, 'vuejs')) {
-        tags.add('Vue');
-      }
-
-      // テクノロジー分野。AI・GenAI・ML は大文字小文字を問わず語として照合する（Claude.ai・Character.ai の
-      // ような小文字の名前にも当て、said・email・HTML の一部には当てない）。OpenAI・GenAI は以前の部分一致でも当たっていた。
-      // ML は小文字の語として照合する（複数形を許すと MLS に当たる）
-      if (
-        hasWord(lowerTitle, 'AI') ||
-        hasWord(lowerTitle, 'openai') ||
-        hasWord(lowerTitle, 'genai') ||
-        lowerTitle.includes('artificial intelligence')
-      ) {
-        tags.add('AI');
-      }
-      if (
-        lowerTitle.includes('machine learning') ||
-        hasWord(lowerTitle, 'ml')
-      ) {
-        tags.add('Machine Learning');
-      }
-      // crypto は語として（cryptography はセキュリティの話）
-      if (
-        lowerTitle.includes('blockchain') ||
-        hasWord(lowerTitle, 'crypto') ||
-        lowerTitle.includes('cryptocurrenc')
-      ) {
-        tags.add('Blockchain');
-      }
-      if (lowerTitle.includes('security')) {
-        tags.add('Security');
-        tags.add('セキュリティ');
-      }
-      if (lowerTitle.includes('database') || lowerTitle.includes('sql')) {
-        tags.add('Database');
-      }
-      if (
-        lowerTitle.includes('devops') ||
-        lowerTitle.includes('kubernetes') ||
-        lowerTitle.includes('docker')
-      ) {
-        tags.add('DevOps');
-      }
-      if (
-        lowerTitle.includes('cloud') ||
-        hasWord(lowerTitle, 'aws') ||
-        hasWord(lowerTitle, 'gcp') ||
-        lowerTitle.includes('azure')
-      ) {
-        tags.add('Cloud');
-      }
+    // タイトルベースのタグ（hackerNewsTitleTags）
+    for (const tag of hackerNewsTitleTags(title)) {
+      tags.add(tag);
     }
 
     // 一般的すぎるタグは削除（'Technology', 'Programming'）
