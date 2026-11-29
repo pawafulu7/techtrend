@@ -6,7 +6,9 @@
  * 足されるだけで消されないので、記事に残り続ける（開発 DB の Hacker News の Go タグの多くがこれだった）。
  *
  * 語の前は英数字でない位置、語の後は英字でない位置だけを当てる（「Node.js」の js、「AI-powered」の AI は当たる）。
- * 後ろに数字や複数形の s が続く形は同じ語として当てる（React19・Vue3・HTML5・Go1.22・LLMs）
+ * 後ろに数字が続く形は同じ語として当てる（React19・Vue3・Go1.22）。複数形の s は、大文字で書いた略語
+ * （AI・ML・LLM）にだけ許す（AIs・LLMs）。小文字の語に許すと、react が「reacts（反応する）」に、
+ * rust が「rusts（錆びる）」に当たる
  */
 
 const patternCache = new Map<string, RegExp>();
@@ -16,8 +18,9 @@ function wordPattern(word: string, caseSensitive: boolean): RegExp {
   let pattern = patternCache.get(key);
   if (!pattern) {
     const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const plural = /^[A-Z][A-Z0-9]*$/.test(word) ? 's?' : '';
     pattern = new RegExp(
-      `(?:^|[^A-Za-z0-9])${escaped}s?(?:[^A-Za-z]|$)`,
+      `(?:^|[^A-Za-z0-9])${escaped}${plural}(?:[^A-Za-z]|$)`,
       caseSensitive ? '' : 'i'
     );
     patternCache.set(key, pattern);

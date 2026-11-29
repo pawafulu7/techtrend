@@ -224,6 +224,23 @@ describe('/api/articles/list', () => {
     );
   });
 
+  it('とても大きい page は 500 にせず上限（10000）で切る', async () => {
+    mockPrisma.article.count = jest.fn().mockResolvedValue(0);
+    mockPrisma.article.findMany = jest.fn().mockResolvedValue([]);
+
+    // skip が 2^63 を超えると Prisma が例外を投げ、2^32 を超えると OFFSET が余りになる
+    const request = new NextRequest(
+      `http://localhost:3000/api/articles/list?page=${'9'.repeat(30)}`
+    );
+
+    const response = await GET(request);
+
+    expect(response.status).toBe(200);
+    expect(mockPrisma.article.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ skip: 9_999 * 20, take: 20 })
+    );
+  });
+
   it.each([
     ['tag', 'all'],
     ['tags', 'none'],

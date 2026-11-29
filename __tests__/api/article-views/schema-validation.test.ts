@@ -92,6 +92,29 @@ describe('ArticleViewsResponseSchema', () => {
       const result = ArticleViewsResponseSchema.safeParse(response);
       expect(result.success).toBe(true);
     });
+
+    // 本文を取れなかった記事は文字数の列が NULL。受け付けないと、閲覧履歴の全体が
+    // 「データ形式が不正です」になる
+    it('本文を取れなかった記事（文字数が null）を受け付ける', () => {
+      const response = {
+        views: [
+          {
+            id: 'cltest123',
+            viewId: 'clview456',
+            title: 'Test',
+            summary: null,
+            url: 'https://example.com',
+            publishedAt: '2025-12-14T10:00:00.000Z',
+            viewedAt: '2025-12-14T09:30:00.000Z',
+            source: { id: 'cls1', name: 'Test' },
+            contentLength: null,
+          },
+        ],
+      };
+
+      const result = ArticleViewsResponseSchema.safeParse(response);
+      expect(result.success).toBe(true);
+    });
   });
 
   describe('Invalid responses - ID type validation', () => {

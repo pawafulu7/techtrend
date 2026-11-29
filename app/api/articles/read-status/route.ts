@@ -42,7 +42,9 @@ async function getHandler(
 
   try {
     const { searchParams } = new URL(req.url);
-    const articleIds = searchParams.get('articleIds')?.split(',') || [];
+    const articleIds = (searchParams.get('articleIds') ?? '')
+      .split(',')
+      .filter(Boolean);
 
     // 未読カウント条件（unreadScopeStart の説明を参照）
     const unreadWhere: Prisma.ArticleWhereInput = {
@@ -68,18 +70,22 @@ async function getHandler(
       ],
     };
 
-    // 既読記事取得用のwhere条件
-    const readArticlesWhere = {
-      userId: validatedUser.id,
-      isRead: true,
-      ...(articleIds.length > 0 ? { articleId: { in: articleIds } } : {}),
-    };
+    // 既読の ID は、ID を指定したときだけ返す。指定の無い要求（「その他」メニューの「すべて既読にする」）は
+    // 未読の件数しか使わない。全件を返すと、一括既読のたびに増える既読の行（直近 90 日の全記事ぶん）を毎回送る
+    if (articleIds.length === 0) {
+      const unreadCount = await prisma.article.count({ where: unreadWhere });
+      return NextResponse.json({ readArticleIds: [], unreadCount });
+    }
 
-    // トランザクションで両方のクエリを実行
+    // 件数と既読の ID を 1 回の往復で取る
     const [unreadCount, readArticles] = await prisma.$transaction([
       prisma.article.count({ where: unreadWhere }),
       prisma.articleView.findMany({
-        where: readArticlesWhere,
+        where: {
+          userId: validatedUser.id,
+          isRead: true,
+          articleId: { in: articleIds },
+        },
         select: { articleId: true },
       }),
     ]);

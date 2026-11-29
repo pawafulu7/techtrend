@@ -135,7 +135,7 @@ export async function prefetchHomeArticles({
   );
 
   const queryKey = infiniteArticlesQueryKey(normalizedFilters);
-  await queryClient.prefetchInfiniteQuery({
+  const firstPage = queryClient.infiniteQuery({
     queryKey,
     initialPageParam: 1,
     getNextPageParam: nextArticlesPageParam,
@@ -161,8 +161,10 @@ export async function prefetchHomeArticles({
       return { ...data, fetchedAt: Date.now(), requestedAt };
     },
   });
+  // 失敗はここで握り潰し、下で状態を見てログに残す（5.108 で非推奨になった prefetchInfiniteQuery と同じ扱い）
+  await firstPage.catch(() => undefined);
 
-  // prefetchInfiniteQuery は例外を握り潰す。失敗の応答（上の警告）以外の失敗もログに残す
+  // 失敗の応答（上の警告）以外の失敗もログに残す
   const queryState = queryClient.getQueryState(queryKey);
   if (queryState?.status !== 'success') {
     logger.warn(

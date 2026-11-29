@@ -11,6 +11,21 @@ import { withRateLimit } from '@/lib/middleware/with-rate-limit';
 import { handlePrismaError } from '@/lib/utils/prisma-error-handler';
 import { parsePageParams } from '@/lib/pagination/page-params';
 
+/**
+ * 履歴の画面が使う欄（lib/history/article-views-schema.ts の ArticleViewSchema が残す欄）。本文（content）と
+ * 詳しい要約は読まない。画面は本文の文字数（contentLength の列）しか使わず、本文ごと返すと 100 件の応答が
+ * 本文の分だけ大きくなる
+ */
+const listArticleFields = {
+  id: true,
+  title: true,
+  translatedTitle: true,
+  url: true,
+  summary: true,
+  publishedAt: true,
+  contentLength: true,
+} as const;
+
 // GET: ユーザーの閲覧履歴を取得
 async function getHandler(
   request: Request,
@@ -46,13 +61,19 @@ async function getHandler(
         }
       : includeRelations
         ? {
-            include: {
-              source: true,
-              tags: true,
+            select: {
+              ...listArticleFields,
+              source: {
+                select: { id: true, name: true },
+              },
+              tags: {
+                select: { id: true, name: true },
+              },
             },
           }
         : {
-            include: {
+            select: {
+              ...listArticleFields,
               source: {
                 select: {
                   id: true,
@@ -72,7 +93,7 @@ async function getHandler(
       article: { isHidden: false },
     };
 
-    // Execute count and findMany in transaction for consistency
+    // 件数と一覧を 1 回の往復で取る（READ COMMITTED なので、同じ時点の結果になるとは限らない）
     const [total, views] = await prisma.$transaction([
       prisma.articleView.count({ where }),
       prisma.articleView.findMany({

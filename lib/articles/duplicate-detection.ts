@@ -128,10 +128,58 @@ const TOPIC_SUFFIX = /(について|の話|のこと|に関して)$/;
 const SEQUENCE_TOKEN =
   /\d+|[〇一二三四五六七八九十百千]+|前編|中編|後編|前半|後半|上巻|中巻|下巻|その(?:\d+|[一二三四五六七八九十]+)/g;
 
-/** 何番目かの目印の並び。数字は 0 埋めの違い（第01号と第1号）を同じ番号として比べる */
+const KANJI_DIGITS: Record<string, number> = {
+  〇: 0,
+  一: 1,
+  二: 2,
+  三: 3,
+  四: 4,
+  五: 5,
+  六: 6,
+  七: 7,
+  八: 8,
+  九: 9,
+};
+const KANJI_UNITS: Record<string, number> = { 十: 10, 百: 100, 千: 1000 };
+
+/**
+ * 漢数字を算用数字の文字列に直す。十・百・千を含む書き方（十二・二十・千二百）は位を足し、含まない書き方
+ * （二〇二六）は位取りとして読む
+ */
+function kanjiToNumber(kanji: string): string {
+  const chars = [...kanji];
+  if (!chars.some((char) => char in KANJI_UNITS)) {
+    return String(Number(chars.map((char) => KANJI_DIGITS[char]).join('')));
+  }
+  let total = 0;
+  let digit: number | null = null;
+  for (const char of chars) {
+    if (char in KANJI_UNITS) {
+      total += (digit ?? 1) * KANJI_UNITS[char];
+      digit = null;
+    } else {
+      digit = KANJI_DIGITS[char];
+    }
+  }
+  return String(total + (digit ?? 0));
+}
+
+/** 番号を比べる形にそろえる。0 埋め（第01号）と漢数字（第一回・その二）は算用数字の番号にする */
+function normalizeSequenceNumber(token: string): string {
+  if (/^\d+$/.test(token)) return token.replace(/^0+(?=\d)/, '');
+  if (/^[〇一二三四五六七八九十百千]+$/.test(token))
+    return kanjiToNumber(token);
+  return token;
+}
+
+/** 何番目かの目印の並び。書き方だけが違う同じ番号（第01号と第1号、第一回と第1回）は同じ目印として比べる */
 function sequenceTokens(text: string): string {
   return (text.match(SEQUENCE_TOKEN) ?? [])
-    .map((token) => (/^\d+$/.test(token) ? token.replace(/^0+(?=\d)/, '') : token))
+    .map((token) =>
+      token.startsWith('その')
+        ? `その${normalizeSequenceNumber(token.slice(2))}`
+        : normalizeSequenceNumber(token)
+    )
     .join(',');
 }
 

@@ -213,6 +213,8 @@ model Favorite {
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, articleId])
+  // お気に入りの一覧（新しい順。非表示の記事を除く）を、利用者の全件と記事を結合せずに引くため
+  @@index([userId, createdAt])
 }
 
 model ArticleView {

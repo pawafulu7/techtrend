@@ -4,6 +4,7 @@ import {
   replaceEqualDeep,
   keepPreviousData,
   InfiniteData,
+  type QueryKey,
 } from '@tanstack/react-query';
 import {
   SITE_GATE_REOPEN_MESSAGE,
@@ -48,6 +49,11 @@ export interface ArticlesResponse {
 }
 
 type InfiniteArticlesData = InfiniteData<ArticlesResponse, number>;
+
+/** 回線の種類（Network Information API。Chromium 系にだけあり、lib.dom の型に無い） */
+type NavigatorWithConnection = Navigator & {
+  connection?: { effectiveType?: string };
+};
 
 export function useInfiniteArticles(
   filters: ArticleFilters,
@@ -363,7 +369,7 @@ export function useInfiniteArticles(
 
   // 関数を固定する（描画のたびに新しい関数を渡すと、前の一覧の結果を使い回せず、毎回組み立て直す）
   const keepPreviousForSameUser = useCallback(
-    (previousData: InfiniteData<ArticlesResponse> | undefined) =>
+    (previousData: InfiniteArticlesData | undefined) =>
       // 両方のユーザーが確定していて同じときだけ残す。判定中（undefined）も残さない（セッションを
       // 取り直す間は判定中に戻るので、その間に条件を変えると前のユーザーの一覧が出てしまう）
       dataPrincipalRef.current !== undefined &&
@@ -374,18 +380,25 @@ export function useInfiniteArticles(
     [principal]
   );
 
-  const infiniteQuery = useInfiniteQuery<ArticlesResponse, Error>({
+  const infiniteQuery = useInfiniteQuery<
+    ArticlesResponse,
+    Error,
+    InfiniteArticlesData,
+    QueryKey,
+    number
+  >({
     queryKey,
     structuralSharing: shareWithNewerFavorites,
     queryFn: async ({ pageParam, signal }) => {
-      const currentPage = (pageParam as number) || 1;
+      const currentPage = pageParam || 1;
 
       // パフォーマンス最適化: デフォルトで軽量モード
       // モバイルまたは低速接続では lightweight=true を使用
       const isMobile = isMobileUserAgent(navigator.userAgent);
+      const effectiveType = (navigator as NavigatorWithConnection).connection
+        ?.effectiveType;
       const isSlowConnection =
-        (navigator as any).connection?.effectiveType === 'slow-2g' ||
-        (navigator as any).connection?.effectiveType === '2g';
+        effectiveType === 'slow-2g' || effectiveType === '2g';
 
       const { endpoint, searchParams } = buildArticlesRequest(
         normalizedFilters,

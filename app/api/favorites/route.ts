@@ -22,6 +22,21 @@ const baseArticleSelect = {
   },
 } as const;
 
+/**
+ * お気に入りの画面が使う欄（lib/favorites/schema.ts の FavoriteArticleSchema が残す欄）。本文（content）と
+ * 詳しい要約は読まない。画面は本文の文字数（contentLength の列）しか使わず、本文ごと返すと応答が本文の分だけ
+ * 大きくなる
+ */
+const listArticleSelect = {
+  ...baseArticleSelect,
+  translatedTitle: true,
+  contentLength: true,
+  qualityScore: true,
+  tags: {
+    select: { id: true, name: true },
+  },
+} as const;
+
 // GET: ユーザーのお気に入り記事一覧を取得
 async function getHandler(
   request: NextRequest,
@@ -40,7 +55,7 @@ async function getHandler(
     // 無効なソースの記事は、本人のお気に入りでは残す（lib/database/enabled-source-filter.ts のユーザーの決定）
     const where = { userId: validatedUser.id, article: { isHidden: false } };
 
-    // Execute count and findMany in transaction for consistency
+    // 件数と一覧を 1 回の往復で取る（READ COMMITTED なので、同じ時点の結果になるとは限らない）
     const [total, favorites] = await prisma.$transaction([
       prisma.favorite.count({ where }),
       prisma.favorite.findMany({
@@ -54,7 +69,7 @@ async function getHandler(
           : includeRelations
             ? {
                 article: {
-                  include: { source: true, tags: true },
+                  select: listArticleSelect,
                 },
               }
             : {

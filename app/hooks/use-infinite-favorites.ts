@@ -207,11 +207,6 @@ export function useInfiniteFavorites(options: UseFavoritesOptions = {}) {
         searchParams.set('includeRelations', 'true');
       }
 
-      // page > 1 の場合、前回のレスポンスから総件数を送信（COUNTクエリスキップ用）
-      if (currentPage > 1 && totalCountRef.current !== undefined) {
-        searchParams.set('total', String(totalCountRef.current));
-      }
-
       const response = await fetch(
         `/api/favorites?${searchParams.toString()}`,
         { signal }

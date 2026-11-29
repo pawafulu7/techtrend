@@ -34,7 +34,7 @@ export interface HistoryArticleCardProps {
       id: string;
       name: string;
     }>;
-    contentLength?: number;
+    contentLength?: number | null;
     content?: string | null;
   };
   viewedAt: string | null;

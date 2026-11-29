@@ -256,6 +256,11 @@ describe('middleware - security headers', () => {
       ['/sources/abc.svg'],
       ['/images/logo.svg'],
       ['/fonts/a.woff2'],
+      // 除外は /_next/static/ の下と、ちょうど /favicon.ico だけ（似た名前のパスは入口を通す）
+      ['/favicon-ico'],
+      ['/favicon.icoX'],
+      ['/favicon.ico/x'],
+      ['/_next/staticfoo'],
     ])('%s は proxy を通る', (path) => {
       expect(matcher.test(path)).toBe(true);
     });

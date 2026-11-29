@@ -159,8 +159,8 @@ export function useReadStatus(articleIds?: string[]) {
       }
       const data: ReadStatusResponse = await response.json();
       const fetchedIds = new Set<string>(data.readArticleIds);
-      // articleIds 指定時（部分取得）は既存の localStorage データにマージして上書き損失を防ぐ
-      // 全件取得時は取得結果で完全置換する
+      // articleIds 指定時（部分取得）は既存の localStorage データにマージして上書き損失を防ぐ。
+      // 指定しない取得は未読の件数だけを返す（API は既読の ID を返さない）ので、端末に残した既読は変えない
       const mergedIds = articleIds?.length
         ? updateStoredReadIds(storageUserId, (current) => {
             const next = new Set(current);
@@ -169,10 +169,7 @@ export function useReadStatus(articleIds?: string[]) {
             for (const id of fetchedIds) next.add(id);
             return next;
           })
-        : (() => {
-            saveToLocalStorage(fetchedIds, storageUserId);
-            return fetchedIds;
-          })();
+        : loadFromLocalStorage(storageUserId);
       return {
         readArticleIds: mergedIds,
         unreadCount: data.unreadCount ?? 0,

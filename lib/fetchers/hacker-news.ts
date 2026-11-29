@@ -198,10 +198,11 @@ export class HackerNewsFetcher extends BaseFetcher {
         tags.add('Vue');
       }
 
-      // テクノロジー分野（OpenAI は以前の部分一致でも当たっていたので残す）
+      // テクノロジー分野（OpenAI・GenAI は以前の部分一致でも当たっていたので残す）
       if (
         hasExactWord(title, 'AI') ||
         hasWord(lowerTitle, 'openai') ||
+        hasExactWord(title, 'GenAI') ||
         lowerTitle.includes('artificial intelligence')
       ) {
         tags.add('AI');

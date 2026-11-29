@@ -31,6 +31,6 @@ export interface HistoryArticle {
     id: string;
     name: string;
   }>;
-  contentLength?: number;
+  contentLength?: number | null;
   content?: string | null;
 }

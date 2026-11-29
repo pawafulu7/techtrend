@@ -87,36 +87,25 @@ describe('/api/articles/read-status', () => {
   });
 
   describe('GET', () => {
-    it('認証済みユーザーの既読記事IDリストを返す', async () => {
-      const mockReadArticles = [
-        { articleId: 'article1' },
-        { articleId: 'article2' },
-        { articleId: 'article3' },
-      ];
-
+    // 指定の無い要求（「すべて既読にする」）は未読の件数しか使わない。既読の ID を全件返すと、
+    // 一括既読のたびに増える既読の行を毎回送る
+    it.each([
+      ['articleIds なし', ''],
+      ['空の articleIds', '?articleIds='],
+    ])('%s は未読の件数だけを返し、既読の ID は読まない', async (_label, query) => {
       prismaMock.article.count.mockResolvedValue(5); // 未読数
-      prismaMock.articleView.findMany.mockResolvedValue(mockReadArticles);
 
       const request = new NextRequest(
-        'http://localhost/api/articles/read-status'
+        `http://localhost/api/articles/read-status${query}`
       );
       const response = await GET(request);
 
       expect(response.status).toBe(200);
       const data = await response.json();
 
-      expect(data.readArticleIds).toEqual(['article1', 'article2', 'article3']);
+      expect(data.readArticleIds).toEqual([]);
       expect(data.unreadCount).toBe(5);
-
-      expect(prismaMock.articleView.findMany).toHaveBeenCalledWith({
-        where: {
-          userId: 'test-user-id',
-          isRead: true,
-        },
-        select: {
-          articleId: true,
-        },
-      });
+      expect(prismaMock.articleView.findMany).not.toHaveBeenCalled();
 
       // 未読数は無効化したソースの記事を除く（issue #688。PUT の一括既読と同じ範囲）
       const unreadWhere = prismaMock.article.count.mock.calls[0][0].where;
@@ -175,12 +164,12 @@ describe('/api/articles/read-status', () => {
       expect(prismaMock.articleView.findMany).not.toHaveBeenCalled();
     });
 
-    it('既読記事がない場合空の配列を返す', async () => {
+    it('指定した記事に既読が無い場合は空の配列を返す', async () => {
       prismaMock.article.count.mockResolvedValue(15);
       prismaMock.articleView.findMany.mockResolvedValue([]);
 
       const request = new NextRequest(
-        'http://localhost/api/articles/read-status'
+        'http://localhost/api/articles/read-status?articleIds=article1'
       );
       const response = await GET(request);
 

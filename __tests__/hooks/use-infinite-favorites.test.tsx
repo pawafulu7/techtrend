@@ -314,6 +314,10 @@ describe('useInfiniteFavorites: セッション切れ（401、issue #729）', ()
       expect(result.current.isFetchNextPageError).toBe(true);
     });
     expect(favoritesUrls()).toHaveLength(2);
+    // 2 ページ目に前のページの件数（total）を送らない（API は読まず、毎回数える）
+    expect(
+      new URL(favoritesUrls()[1], 'http://localhost').searchParams.has('total')
+    ).toBe(false);
     expect((result.current.error as FavoritesFetchError | null)?.status).toBe(
       401
     );

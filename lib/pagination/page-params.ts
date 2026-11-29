@@ -1,15 +1,21 @@
 /**
+ * page の上限。とても大きい page では skip が 2^63 を超えて Prisma が例外を投げ（500 になる）、
+ * 2^32 を超えると OFFSET が 2^32 で割った余りになって別のページが返る。1 ページ 20 件で 20 万件ぶんあり、
+ * 画面の無限スクロールはここまで届かない
+ */
+export const MAX_PAGE = 10_000;
+
+/**
  * 一覧の API が受け取る page・limit を正の整数にそろえる。
  * 数字でない値と 0 以下は既定の値にし、page と limit は上限で切る。page が 0 以下だと skip が負になって
- * Prisma が例外を投げ（500 になる）、とても大きい page では skip が Infinity や整数の範囲を超え、
- * limit に上限が無いと全件を本文ごと一度に返せてしまうため
+ * Prisma が例外を投げ（500 になる）、limit に上限が無いと全件を本文ごと一度に返せてしまうため
  */
 export function parsePageParams(
   searchParams: URLSearchParams,
   {
     defaultLimit = 20,
     maxLimit = 100,
-    maxPage = 10_000,
+    maxPage = MAX_PAGE,
   }: { defaultLimit?: number; maxLimit?: number; maxPage?: number } = {}
 ): { page: number; limit: number; skip: number } {
   const rawPage = Number.parseInt(searchParams.get('page') ?? '', 10);

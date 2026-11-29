@@ -164,6 +164,50 @@ describe('/api/article-views', () => {
       );
     });
 
+    it.each([
+      [
+        'includeRelations=true',
+        {
+          source: { select: { id: true, name: true } },
+          tags: { select: { id: true, name: true } },
+        },
+      ],
+      [
+        '指定なし',
+        {
+          source: {
+            select: { id: true, name: true, type: true, url: true },
+          },
+        },
+      ],
+    ])(
+      '%s でも、本文と詳しい要約は読まない（画面が使う欄だけを取る）',
+      async (query, relations) => {
+        prismaMock.articleView.findMany.mockResolvedValue([]);
+        prismaMock.articleView.count.mockResolvedValue(0);
+
+        const response = await GET(
+          new NextRequest(
+            `http://localhost/api/article-views${query === '指定なし' ? '' : `?${query}`}`
+          )
+        );
+
+        expect(response.status).toBe(200);
+        const { include } = prismaMock.articleView.findMany.mock.calls[0][0];
+        expect(include.article.include).toBeUndefined();
+        expect(include.article.select).toEqual({
+          id: true,
+          title: true,
+          translatedTitle: true,
+          url: true,
+          summary: true,
+          publishedAt: true,
+          contentLength: true,
+          ...relations,
+        });
+      }
+    );
+
     it('page=0 や上限を超える limit は 500 にせず範囲内に丸める', async () => {
       prismaMock.articleView.findMany.mockResolvedValue([]);
       prismaMock.articleView.count.mockResolvedValue(0);

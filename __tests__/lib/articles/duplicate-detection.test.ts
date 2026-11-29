@@ -219,6 +219,46 @@ describe('duplicate-detection', () => {
       ).toBe(false);
     });
 
+    it('番号の書き方（0 埋め・漢数字）だけが違う同じ回は、今までどおり重複と判定する', () => {
+      expect(
+        isDuplicate(
+          'React入門 第1回 環境構築',
+          'React入門 第一回 環境構築',
+          0.85
+        )
+      ).toBe(true);
+      expect(
+        isDuplicate(
+          '第十二回 Kubernetes勉強会',
+          '第12回 Kubernetes勉強会',
+          0.85
+        )
+      ).toBe(true);
+      expect(isDuplicate('Rust 週報 第01号', 'Rust 週報 第1号', 0.85)).toBe(
+        true
+      );
+      expect(
+        isDuplicate('Claude Code 入門 その二', 'Claude Code 入門 その2', 0.85)
+      ).toBe(true);
+    });
+
+    it('漢数字で書いた番号でも、番号が違えば別の回', () => {
+      expect(
+        isDuplicate(
+          '第十二回 Kubernetes勉強会',
+          '第十三回 Kubernetes勉強会',
+          0.85
+        )
+      ).toBe(false);
+      expect(
+        isDuplicate(
+          '第二十回 Kubernetes勉強会',
+          '第21回 Kubernetes勉強会',
+          0.85
+        )
+      ).toBe(false);
+    });
+
     it('接尾辞が付いていても、番号だけが違えば別の回', () => {
       expect(isDuplicate('Rust 512 について', 'Rust 513', 0.85)).toBe(false);
     });

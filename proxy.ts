@@ -329,6 +329,8 @@ export const config = {
     // public/ に入口の外から読む必要のあるファイルは無い
     // /_next/image も除外しない。任意の https URL を受ける画像最適化を、サイトの入口の
     // 外に置くと第三者が変換枠を使い切れるため（Issue #718）
-    '/((?!_next/static|favicon.ico).*)',
+    // 除外は /_next/static/ の下と、ちょうど /favicon.ico だけにする（. を「任意の 1 文字」にしたり、
+    // 末尾を開けたりすると、/favicon-ico・/_next/staticfoo のようなパスも入口を通らない）
+    '/((?!_next/static/|favicon\\.ico$).*)',
   ],
 };

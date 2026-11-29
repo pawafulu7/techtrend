@@ -106,9 +106,13 @@ function resultPage(result: GateRequestResult, account?: string): Response {
   return htmlResponse(renderGateRequestResultPage(result, account));
 }
 
-/** 署名付きの Cookie を確かめた後に、申請の本体へ渡すもの */
+/**
+ * 署名付きの Cookie を確かめた後に、申請の本体へ渡すもの。設定の全体（入口の秘密の値を含む）は渡さず、
+ * 本体が使うものだけにする
+ */
 interface VerifiedRequestContext {
-  settings: SiteGateSettings;
+  /** 設定で固定した許可アドレス（申請の保存で、許可済みかを確かめるのに使う） */
+  fixedEmails: SiteGateSettings['fixedEmails'];
   /** 拒否の応答で Cookie に載せた、Google でログインしたアカウント */
   signedInAccount: string;
 }
@@ -134,12 +138,15 @@ async function postHandler(request: NextRequest): Promise<Response> {
   );
   if (signedInAccount === null) return resultPage('expired');
 
-  return rateLimitedSubmit(request, { settings, signedInAccount });
+  return rateLimitedSubmit(request, {
+    fixedEmails: settings.fixedEmails,
+    signedInAccount,
+  });
 }
 
 async function submitHandler(
   request: NextRequest,
-  { settings, signedInAccount }: VerifiedRequestContext
+  { fixedEmails, signedInAccount }: VerifiedRequestContext
 ): Promise<Response> {
   const contentType = (request.headers.get('content-type') ?? '').toLowerCase();
   if (!contentType.startsWith(FORM_CONTENT_TYPE))
@@ -209,7 +216,7 @@ async function submitHandler(
     const saved = await saveGateAccessRequest(prisma, {
       email,
       note,
-      fixedEmails: settings.fixedEmails,
+      fixedEmails,
       ownAccount,
     });
     // 本人のアカウントが、拒否されたあとに管理者に追加されていたら、申請は置かずにログインを促す。
@@ -246,16 +253,19 @@ async function submitHandler(
 }
 
 // IP ごとの回数は、署名付きの Cookie を確かめた後に数える（postHandler の後ろ）。先に数えると、Cookie を
-// 持たない匿名の送信だけで、同じ IP（会社や携帯回線の NAT）にいる本物の申請者の枠を使い切れるため
-const rateLimitedSubmit = withRateLimit(
+// 持たない匿名の送信だけで、同じ IP（会社や携帯回線の NAT）にいる本物の申請者の枠を使い切れるため。
+// withRateLimit の戻り値は 2 つ目の引数を any で受けるので、型を付けて、渡す値の欠けや取り違えを型で止める
+const rateLimitedSubmit: (
+  request: NextRequest,
+  context: VerifiedRequestContext
+) => Promise<Response> | Response = withRateLimit(
   'write:gate-request',
   (request: NextRequest, context: VerifiedRequestContext) =>
     submitHandler(request, context),
   { resolveSession: false }
 );
 
-// 型引数を明示する（省くと context の型から、引数 2 つの形に推論される）
-const guarded = withCSRFProtection<Response>(postHandler);
+const guarded = withCSRFProtection(postHandler);
 
 /**
  * 回数の制限・CSRF の拒否・制限の確認の失敗は JSON で返る。フォームの送信の応答なので、ページに直して返す

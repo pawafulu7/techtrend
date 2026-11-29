@@ -75,6 +75,40 @@ Some **bold** text and a [link](https://example.com).`;
       expect(markdown.textContent).toContain('後の文');
       expect(markdown.querySelector('img')).toBeNull();
       expect(markdown.innerHTML).not.toContain('tracker.example');
+      // 画像の代わりに、代わりの文字（alt）を出す
+      expect(markdown.textContent).toContain('追跡');
+    });
+
+    it('画像を包んだリンクは、代わりの文字をリンクの名前にして残す（中身の無いリンクにしない）', async () => {
+      render(
+        <ArticleQaAnswer
+          answer={
+            '**バッジ** [![npm](https://img.example/badge.svg)](https://www.npmjs.com/package/x)'
+          }
+          isStreaming={false}
+        />
+      );
+
+      expect((await screen.findByText('バッジ')).tagName).toBe('STRONG');
+      const link = screen.getByRole('link', { name: 'npm' });
+      expect(link).toHaveAttribute('href', 'https://www.npmjs.com/package/x');
+      const markdown = screen.getByTestId('qa-answer-markdown');
+      expect(markdown.querySelector('img')).toBeNull();
+      expect(markdown.innerHTML).not.toContain('img.example');
+    });
+
+    it('呼び出し側が allowedElements に img を入れても画像は読み込まない', async () => {
+      const { default: MarkdownRenderer } =
+        await import('@/app/components/common/markdown-renderer');
+      const { container } = render(
+        <MarkdownRenderer allowedElements={['p', 'img', 'strong']}>
+          {'**前** ![追跡](https://tracker.example/beacon.png)'}
+        </MarkdownRenderer>
+      );
+
+      expect(container.querySelector('img')).toBeNull();
+      expect(container.innerHTML).not.toContain('tracker.example');
+      expect(container.textContent).toContain('追跡');
     });
 
     it('should render GFM features like strikethrough', async () => {

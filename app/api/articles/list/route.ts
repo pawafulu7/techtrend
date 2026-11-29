@@ -6,6 +6,7 @@ import type { Prisma } from '@/lib/prisma-exports';
 import logger from '@/lib/logger';
 import { getSession } from '@/lib/auth/get-session';
 import { getCursorManager } from '@/lib/pagination/cursor-manager';
+import { MAX_PAGE } from '@/lib/pagination/page-params';
 
 import type { LightweightArticle } from './types';
 import { cacheKeyValue } from '@/lib/cache/constants';
@@ -51,7 +52,11 @@ export async function GET(request: NextRequest) {
     const after = searchParams.get('after'); // Alternative cursor parameter
     const before = searchParams.get('before'); // For backward pagination
     const rawPage = parseInt(searchParams.get('page') || '1', 10);
-    const page = Math.max(1, Number.isNaN(rawPage) ? 1 : rawPage);
+    // page は上限で切る（lib/pagination/page-params.ts の MAX_PAGE の説明を参照）
+    const page = Math.min(
+      MAX_PAGE,
+      Math.max(1, Number.isNaN(rawPage) ? 1 : rawPage)
+    );
     const rawLimit = parseInt(searchParams.get('limit') || '20', 10);
     const limit = Math.min(
       100,

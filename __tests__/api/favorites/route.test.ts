@@ -228,6 +228,32 @@ describe('/api/favorites', () => {
       );
     });
 
+    it('includeRelations=true でも、本文と詳しい要約は読まない（画面が使う欄だけを取る）', async () => {
+      prismaMock.favorite.findMany.mockResolvedValue([]);
+      prismaMock.favorite.count.mockResolvedValue(0);
+
+      const response = await GET(
+        new NextRequest('http://localhost/api/favorites?includeRelations=true')
+      );
+
+      expect(response.status).toBe(200);
+      const { include } = prismaMock.favorite.findMany.mock.calls[0][0];
+      expect(include.article.include).toBeUndefined();
+      expect(include.article.select).toEqual({
+        id: true,
+        title: true,
+        translatedTitle: true,
+        url: true,
+        summary: true,
+        publishedAt: true,
+        thumbnail: true,
+        contentLength: true,
+        qualityScore: true,
+        source: { select: { id: true, name: true } },
+        tags: { select: { id: true, name: true } },
+      });
+    });
+
     it('未認証の場合401を返す', async () => {
       setUnauthenticated();
 

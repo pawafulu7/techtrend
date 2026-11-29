@@ -88,7 +88,10 @@ forbiddenRanges.addSubnet('240.0.0.0', 4, 'ipv4');
 // IETF のプロトコル用（DS-Lite の 192.0.0.0/29、NAT64 の発見用の 192.0.0.170 などを含む）
 forbiddenRanges.addSubnet('192.0.0.0', 24, 'ipv4');
 
-// IPv6 のマルチキャスト・廃止されたサイトローカル・文書用
+// IPv6 のマルチキャスト・廃止されたサイトローカル・文書用。
+// IPv4 の文書用の範囲（192.0.2.0/24・198.51.100.0/24・203.0.113.0/24）は拒否しない。インターネットに
+// 経路が無いので拒否しても守りは増えず、テストが「実在しないが公開の宛先」の例に使う（jest.setup.node.js の
+// DNS のモック。拒否すると、例に使える IPv4 は実在の宛先しか残らない）
 forbiddenRanges.addSubnet('ff00::', 8, 'ipv6');
 forbiddenRanges.addSubnet('fec0::', 10, 'ipv6');
 forbiddenRanges.addSubnet('2001:db8::', 32, 'ipv6');

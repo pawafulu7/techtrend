@@ -27,7 +27,7 @@ export interface FavoriteArticle {
     id: string;
     name: string;
   }>;
-  contentLength?: number;
+  contentLength?: number | null;
   content?: string | null;
   favoriteId: string;
   favoritedAt: string;

@@ -41,6 +41,8 @@ import {
   searchCacheKey,
   validateTagFilter,
 } from '../lib/where-clause-predicates';
+import { sourceFilterCacheKey } from '../lib/sources-param';
+import { MAX_PAGE } from '@/lib/pagination/page-params';
 
 /** パーソナライズの期間（periodMonths）の上限（100 年） */
 const MAX_PERIOD_MONTHS = 1200;
@@ -95,7 +97,11 @@ function parseQueryParams(request: NextRequest): ParsedQueryParams {
   const limitParam = searchParams.get('limit');
   const parsedPage = Number.parseInt(pageParam ?? '1', 10);
   const parsedLimit = Number.parseInt(limitParam ?? '20', 10);
-  const page = Number.isFinite(parsedPage) && parsedPage > 0 ? parsedPage : 1;
+  // page は上限で切る（lib/pagination/page-params.ts の MAX_PAGE の説明を参照）
+  const page =
+    Number.isFinite(parsedPage) && parsedPage > 0
+      ? Math.min(parsedPage, MAX_PAGE)
+      : 1;
   const limit = Number.isFinite(parsedLimit)
     ? Math.min(100, Math.max(1, parsedLimit))
     : 20;
@@ -166,19 +172,9 @@ function parseQueryParams(request: NextRequest): ParsedQueryParams {
   // LayeredCache はキーを空白で区切り直すが、このキーは空白を含まないので 1 語のまま扱われる
   const normalizedSearch = searchCacheKey(search);
 
-  // Normalize sources for cache key (trim first, then filter empty, then lowercase)
-  // sources は検索の条件でも小文字にしてから解決する（lib/query-builder.ts の withSourceFilter）ので小文字にそろえる。
-  // sourceId は条件で送られたまま照合するので、キーも送られたままにする（小文字にすると、大文字で送った
-  // 要求の 0 件の結果が、正しい要求と同じキーに入る）
-  const normalizedSources = sources
-    ? sources
-        .split(',')
-        .map((id) => id.trim())
-        .filter(Boolean)
-        .map((id) => id.toLowerCase())
-        .sort()
-        .join(',')
-    : sourceId || 'all';
+  // キャッシュのキーに入れるソースの絞り込み。条件（../lib/query-builder.ts の withSourceFilter）と同じ
+  // 読み方で作る（../lib/sources-param.ts）。sourceId もこの値に入れる
+  const normalizedSources = sourceFilterCacheKey(sources, sourceId);
 
   const pagination: PaginationParams = {
     page,
@@ -249,8 +245,9 @@ function buildCacheParams(
     limit: pagination.limit,
     sortBy: pagination.sortBy,
     sortOrder: pagination.sortOrder,
+    // sourceId は sources の欄に入れて、この欄は空にする（sourceFilterCacheKey の説明を参照）
     sources: normalizedSources,
-    sourceId: filters.sourceId,
+    sourceId: undefined,
     excludeSources: filters.excludeSources,
     tag: filters.tag,
     tags: filters.tags,
