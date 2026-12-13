@@ -1,0 +1,216 @@
+/**
+ * 本文の無い記事を、フィードから外れた後に間隔を空けて取り直し、取れた記事の要約を作る（1 日 1 回）。
+ * 対象の選び方と 1 件の処理は utils/content-fetch-retry.ts。
+ *
+ * 使い方:
+ *   npx tsx scripts/scheduled/retry-content-fetch.ts [--dry-run] [--limit=n] [--max-minutes=n]
+ *
+ * --dry-run      取りに行かず、対象の件数だけを出す
+ * --limit        1 回に取り直す記事の数（既定 300。残りは次の実行に回る）
+ * --max-minutes  取り直しに使う時間の上限（既定 40 分）。過ぎたら残りは次の実行に回し、要約の生成に移る
+ *
+ * 結果は最後に `名前=数値` の行で標準出力に出す（保守ジョブ Maintenance - Run Script で流しても読める形）
+ */
+import { prisma } from '@/lib/prisma';
+import { env } from '@/lib/config/env';
+import { ContentEnricherFactory } from '@/lib/enrichers';
+import { createLogger } from '@/lib/logger';
+import { summarizeError } from '@/lib/utils/sanitize-error';
+import {
+  CONTENT_FETCH_RETRY_ORDER_BY,
+  HostThrottle,
+  RETRY_MIN_SLEEP_MS,
+  contentFetchRetrySelect,
+  contentFetchRetryWhere,
+  recoveredWithoutSummaryWhere,
+  retryContentFetch,
+  type ContentFetchRetryOutcome,
+} from './utils/content-fetch-retry';
+import { resolveEnrichSleepMs } from './utils/enrich-sleep';
+
+const logger = createLogger('retry-content-fetch');
+
+const DEFAULT_LIMIT = 300;
+const DEFAULT_MAX_MINUTES = 40;
+/**
+ * 対象を何倍まで読むか。同じホストの記事を 1 回の上限で見送ると、その分をほかのホストの記事で埋めるため、
+ * limit より多めに読む
+ */
+const CANDIDATE_POOL_FACTOR = 5;
+/** 前回までに取り直せたのに要約の無い記事を、1 回に作り直す数の上限 */
+const MAX_PENDING_SUMMARIES = 100;
+const CACHE_INVALIDATION_TIMEOUT_MS = 30_000;
+
+const KNOWN_ARGS = ['--dry-run', '--limit=', '--max-minutes='];
+
+function readArg(name: string): string | undefined {
+  const arg = process.argv.find((a) => a.startsWith(`--${name}=`));
+  return arg?.slice(`--${name}=`.length);
+}
+
+function readPositiveInt(name: string, fallback: number): number {
+  const value = readArg(name);
+  if (value === undefined) return fallback;
+  const parsed = Number(value);
+  if (!Number.isInteger(parsed) || parsed <= 0) {
+    throw new Error(`Invalid --${name}: ${value}`);
+  }
+  return parsed;
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** 一覧のキャッシュを捨てる。捨てられなくても書き込みは済んでいるので失敗にはしない（TTL で切れる） */
+async function invalidateListCaches(): Promise<void> {
+  try {
+    // 読み込んだだけで Redis につなぐので、要るときだけ読み込む
+    const { cacheInvalidator } = await import('@/lib/cache/cache-invalidator');
+    await Promise.race([
+      cacheInvalidator.onBulkImport(),
+      new Promise((_, reject) =>
+        setTimeout(
+          () => reject(new Error('Cache invalidation timed out')),
+          CACHE_INVALIDATION_TIMEOUT_MS
+        ).unref()
+      ),
+    ]);
+  } catch (error) {
+    logger.warn({ errorSummary: summarizeError(error) }, 'Failed to invalidate list caches');
+  }
+}
+
+async function main(): Promise<number> {
+  const unknown = process.argv
+    .slice(2)
+    .filter((arg) => !KNOWN_ARGS.some((known) => (known.endsWith('=') ? arg.startsWith(known) : arg === known)));
+  if (unknown.length > 0) {
+    // summarizeError は例外の文を出さないので、打ち間違いが分かるようにここで出す
+    logger.error({ unknownArgs: unknown }, 'Unknown arguments');
+    return 1;
+  }
+  const dryRun = process.argv.includes('--dry-run');
+  const limit = readPositiveInt('limit', DEFAULT_LIMIT);
+  const deadline = Date.now() + readPositiveInt('max-minutes', DEFAULT_MAX_MINUTES) * 60_000;
+  const where = contentFetchRetryWhere(new Date());
+
+  if (dryRun) {
+    const [candidates, pendingSummaries] = await Promise.all([
+      prisma.article.count({ where }),
+      prisma.article.count({ where: recoveredWithoutSummaryWhere() }),
+    ]);
+    console.log('dry_run=true');
+    console.log(`candidates=${candidates}`);
+    console.log(`pending_summaries=${pendingSummaries}`);
+    return 0;
+  }
+
+  // 前回までに取り直せたのに、要約の生成が失敗した・打ち切られた記事。今回の分と一緒に要約を作る
+  const pendingSummaryIds = (
+    await prisma.article.findMany({
+      where: recoveredWithoutSummaryWhere(),
+      select: { id: true },
+      orderBy: { contentFetchRetriedAt: 'desc' },
+      take: MAX_PENDING_SUMMARIES,
+    })
+  ).map((a) => a.id);
+
+  const articles = await prisma.article.findMany({
+    where,
+    select: contentFetchRetrySelect,
+    orderBy: CONTENT_FETCH_RETRY_ORDER_BY,
+    take: limit * CANDIDATE_POOL_FACTOR,
+  });
+  logger.info({ candidates: articles.length, limit, pendingSummaries: pendingSummaryIds.length }, 'Retrying content fetch');
+
+  const enricherFactory = new ContentEnricherFactory();
+  const deps = {
+    getEnricher: (url: string, sourceId: string) => enricherFactory.getEnricher(url, sourceId),
+    now: () => new Date(),
+  };
+  const counts: Record<ContentFetchRetryOutcome | 'errors', number> = {
+    recovered: 0,
+    failed: 0,
+    host_deferred: 0,
+    unsupported: 0,
+    conflict: 0,
+    errors: 0,
+  };
+  const throttle = new HostThrottle();
+  const recoveredIds: string[] = [];
+  // 記事に何かを試した数（ホストの都合で見送った記事は数えない）。limit に届いたら終える
+  let processed = 0;
+
+  for (const article of articles) {
+    if (processed >= limit) break;
+    if (Date.now() >= deadline) {
+      logger.info({ processed }, 'Reached the time limit; the rest is left for the next run');
+      break;
+    }
+    try {
+      const { outcome, fetched } = await retryContentFetch(article, throttle, deps);
+      counts[outcome]++;
+      if (outcome !== 'host_deferred') processed++;
+      if (outcome === 'recovered') recoveredIds.push(article.id);
+      // 要求を送ったら、書き込みが競合で空振りしても待つ
+      if (fetched) {
+        await sleep(Math.max(resolveEnrichSleepMs(article.sourceId), RETRY_MIN_SLEEP_MS));
+      }
+    } catch (error) {
+      // 1 件の DB の失敗で残りを止めない（書けなかった記事は次の実行でまた対象になる）
+      counts.errors++;
+      processed++;
+      logger.warn({ articleId: article.id, errorSummary: summarizeError(error) }, 'Content fetch retry failed');
+    }
+  }
+
+  const summaryIds = [...new Set([...recoveredIds, ...pendingSummaryIds])];
+  let generated = 0;
+  let summaryErrors = 0;
+  let summaryFailed = false;
+  if (summaryIds.length > 0) {
+    // 本文が入った記事を一覧に反映するため、要約の前後でキャッシュを捨てる（collect-feeds.ts と同じ）
+    if (recoveredIds.length > 0) await invalidateListCaches();
+    try {
+      // 要約が要るときだけ読み込む（型の付く動的 import）
+      const { generateSummaries } = await import('./generate-summaries');
+      const result = await generateSummaries({ articleIds: summaryIds });
+      generated = result.generated;
+      summaryErrors = result.errors;
+    } catch (error) {
+      summaryFailed = true;
+      logger.error({ errorSummary: summarizeError(error) }, 'Summary generation failed');
+    }
+    if (generated > 0) await invalidateListCaches();
+  }
+
+  console.log(`candidates=${articles.length}`);
+  console.log(`processed=${processed}`);
+  for (const [name, count] of Object.entries(counts)) {
+    console.log(`${name}=${count}`);
+  }
+  console.log(`summary_targets=${summaryIds.length}`);
+  console.log(`summaries_generated=${generated}`);
+  console.log(`summary_errors=${summaryErrors}`);
+
+  // 要約の生成が例外で止まった回と、1 件も作れずに失敗だけが出た回は、モデルの提供終了・API キーの不備などを
+  // 知らせる（collect-feeds.ts と同じしきい値。少ない回は一時的な失敗のこともある）
+  if (summaryFailed || (generated === 0 && summaryErrors >= env.MIN_PROCESSED_FOR_FAILURE)) {
+    logger.error({ summaryErrors }, 'Summary generation produced no summaries');
+    return 1;
+  }
+  return 0;
+}
+
+// Redis の接続が残るとプロセスが終わらないので、終わったら明示的に抜ける
+main()
+  .then(async (code) => {
+    await prisma.$disconnect();
+    process.exit(code);
+  })
+  .catch(async (error) => {
+    logger.error({ errorSummary: summarizeError(error, { stack: true }) }, 'Content fetch retry failed');
+    await prisma.$disconnect();
+    process.exit(1);
+  });

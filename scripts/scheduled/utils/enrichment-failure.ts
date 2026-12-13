@@ -169,8 +169,11 @@ interface ReportEnrichmentFailureParams {
   enricherName: string;
   sourceId: string;
   sourceName: string;
-  /** post-save（新しい記事）か self-heal（本文の無い既存記事の取り直し） */
-  phase: 'post-save' | 'self-heal';
+  /**
+   * post-save（新しい記事）・self-heal（フィードに載っている、本文の無い既存記事の取り直し）・
+   * retry（フィードから外れた記事の取り直し。retry-content-fetch.ts）
+   */
+  phase: 'post-save' | 'self-heal' | 'retry';
 }
 
 /**

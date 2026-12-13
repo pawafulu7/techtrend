@@ -6,6 +6,7 @@ import { Mutex } from 'async-mutex';
 import { env } from '@/lib/config/env';
 import { createPidFileLock } from './utils/pid-file-lock';
 import { runWithTimeout } from './utils/run-with-timeout';
+import { resolveEnrichSleepMs } from './utils/enrich-sleep';
 
 import { isDuplicate } from '@/lib/articles/duplicate-detection';
 import { cacheInvalidator } from '@/lib/cache/cache-invalidator';
@@ -26,7 +27,6 @@ import type { BaseFetcher } from '@/lib/fetchers/base';
 
 // エンリッチャーをインポート
 import { ContentEnricherFactory } from '@/lib/enrichers';
-import { HATENA_BLOG_DEV_SOURCE_ID } from '@/lib/enrichers/hatena';
 import { isEnrichmentSkipped } from '@/lib/fetchers/config/foreign-rss-sources';
 import { summarizeError } from '@/lib/utils/sanitize-error';
 import { isYouTubeVideoUrl } from '@/lib/utils/url/youtube';
@@ -77,19 +77,6 @@ const debugLog = (message: string) => {
 };
 
 const POST_SAVE_ENRICH_TIMEOUT_MS = env.POST_SAVE_ENRICH_TIMEOUT_MS;
-const POST_SAVE_ENRICH_SLEEP_MS = env.POST_SAVE_ENRICH_SLEEP_MS;
-const HATENA_BLOG_DEV_ENRICH_SLEEP_MS = env.HATENA_BLOG_DEV_ENRICH_SLEEP_MS;
-
-/**
- * ソース別の enrichment 後 sleep 値を決定
- * hatena_blog_dev は Hatena 独自ドメインでの 429 rate limit 回避のため長めに待つ
- */
-function resolveEnrichSleepMs(sourceId: string): number {
-  if (sourceId === HATENA_BLOG_DEV_SOURCE_ID) {
-    return HATENA_BLOG_DEV_ENRICH_SLEEP_MS;
-  }
-  return POST_SAVE_ENRICH_SLEEP_MS;
-}
 
 // 1ソース1実行あたりの自己修復エンリッチ試行数の上限
 // （既存記事の空本文をエンリッチャーで再取得する処理の暴走・レート制限違反を防ぐ）

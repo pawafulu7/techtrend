@@ -51,6 +51,8 @@ interface MockArticle {
   isOffTopic: boolean;
   offTopicCheckedAt: Date | null;
   titleTranslationSkippedAt: Date | null;
+  contentFetchRetries: number;
+  contentFetchRetriedAt: Date | null;
   isHidden: boolean;
   createdAt: Date;
   updatedAt: Date;
@@ -168,6 +170,8 @@ export function createMockArticle(overrides?: Partial<MockArticle>): MockArticle
     isOffTopic: false,
     offTopicCheckedAt: null,
     titleTranslationSkippedAt: null,
+    contentFetchRetries: 0,
+    contentFetchRetriedAt: null,
     isHidden: false,
     createdAt: now,
     updatedAt: now,
@@ -354,6 +358,8 @@ export function mockArticle(overrides: Partial<MockArticle> = {}): MockArticle {
     isOffTopic: false,
     offTopicCheckedAt: null,
     titleTranslationSkippedAt: null,
+    contentFetchRetries: 0,
+    contentFetchRetriedAt: null,
     isHidden: false,
     createdAt: now,
     updatedAt: now,
