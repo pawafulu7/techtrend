@@ -5,7 +5,7 @@ import { prisma } from '@/lib/prisma';
 import { SkipReason } from '@/lib/prisma-exports';
 import type { IContentEnricher } from '@/lib/enrichers';
 import { recordFetchOutcome } from '@/lib/utils/url/fetch-trace';
-import { reportEnrichmentFailure } from '@/scripts/scheduled/utils/enrichment-failure';
+import { logEnrichmentFailure } from '@/scripts/scheduled/utils/enrichment-failure';
 import {
   CONTENT_FETCH_RETRY_ORDER_BY,
   HOST_FAILURE_LIMIT,
@@ -22,13 +22,13 @@ import {
 
 jest.mock('@/scripts/scheduled/utils/enrichment-failure', () => ({
   ...jest.requireActual('@/scripts/scheduled/utils/enrichment-failure'),
-  reportEnrichmentFailure: jest.fn(),
+  logEnrichmentFailure: jest.fn(),
 }));
 
 // @/lib/prisma は jest.config の moduleNameMapper で共有の prismaMock に置き換わる
 const mockUpdateMany = (prisma as unknown as { article: { updateMany: jest.Mock } })
   .article.updateMany;
-const mockReport = reportEnrichmentFailure as jest.MockedFunction<typeof reportEnrichmentFailure>;
+const mockLog = logEnrichmentFailure as jest.MockedFunction<typeof logEnrichmentFailure>;
 
 const NOW = new Date('2026-12-13T00:00:00.000Z');
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -64,7 +64,7 @@ function failingEnricher(status: number): IContentEnricher {
 }
 
 function deps(enricher: IContentEnricher | null) {
-  return { getEnricher: jest.fn(() => enricher), now: () => NOW };
+  return { getEnricher: jest.fn(() => enricher), now: () => NOW, onFetchStart: jest.fn() };
 }
 
 /** updateMany に渡した引数（n 回目） */
@@ -75,7 +75,7 @@ function updateArgs(call = 0): { where: Record<string, unknown>; data: Record<st
 beforeEach(() => {
   mockUpdateMany.mockReset();
   mockUpdateMany.mockResolvedValue({ count: 1 });
-  mockReport.mockReset();
+  mockLog.mockReset();
 });
 
 describe('contentFetchRetryWhere', () => {
@@ -129,6 +129,7 @@ describe('isHostLevelFailure', () => {
     [{ errorCode: 'HTTP_404', status: 404 }, false],
     [{ errorCode: 'THIN', detail: '120文字' }, false],
     [{ errorCode: 'NO_CONTENT', status: 200 }, false],
+    [{ errorCode: 'NO_CONTENT', status: 200, detail: 'challenge' }, true],
     [{ errorCode: 'TOO_LARGE' }, false],
   ] as const)('%j → %s', (failure, expected) => {
     expect(isHostLevelFailure(failure)).toBe(expected);
@@ -164,12 +165,16 @@ describe('retryContentFetch', () => {
     }));
     const target = article();
 
-    const result = await retryContentFetch(target, new HostThrottle(), deps(enricher));
+    const d = deps(enricher);
 
-    expect(result).toEqual({ outcome: 'recovered', fetched: true });
+    const result = await retryContentFetch(target, new HostThrottle(), d);
+
+    expect(result).toBe('recovered');
+    expect(d.onFetchStart).toHaveBeenCalledTimes(1);
     expect(mockUpdateMany).toHaveBeenCalledTimes(1);
     expect(updateArgs().where).toEqual({
       id: 'a1',
+      sourceId: 'src',
       skipReason: SkipReason.CONTENT_FETCH_FAILED,
       contentFetchRetries: 1,
       contentFetchRetriedAt: target.contentFetchRetriedAt,
@@ -188,7 +193,7 @@ describe('retryContentFetch', () => {
       contentFetchRetries: { increment: 1 },
       contentFetchRetriedAt: NOW,
     });
-    expect(mockReport).not.toHaveBeenCalled();
+    expect(mockLog).not.toHaveBeenCalled();
   });
 
   it('http(s) でないサムネイルは使わず、元のサムネイルを残す', async () => {
@@ -215,15 +220,16 @@ describe('retryContentFetch', () => {
 
     const result = await retryContentFetch(article(), throttle, deps(enricher));
 
-    expect(result).toEqual({ outcome: 'failed', fetched: true });
+    expect(result).toBe('failed');
+    // 理由は回数と同じ書き込みで残す
     expect(updateArgs().data).toEqual({
+      summaryError: expect.stringMatching(/^本文の取得に失敗: THIN/),
       contentFetchRetries: { increment: 1 },
       contentFetchRetriedAt: NOW,
     });
-    expect(mockReport).toHaveBeenCalledWith(
+    expect(mockLog).toHaveBeenCalledWith(
       expect.objectContaining({
         phase: 'retry',
-        remainingContent: null,
         failure: expect.objectContaining({ errorCode: 'THIN' }),
       })
     );
@@ -247,9 +253,12 @@ describe('retryContentFetch', () => {
     mockUpdateMany.mockClear();
     const enrich = jest.fn();
 
-    const result = await retryContentFetch(article({ id: 'next' }), throttle, deps(fakeEnricher(enrich)));
+    const d = deps(fakeEnricher(enrich));
 
-    expect(result).toEqual({ outcome: 'host_deferred', fetched: false });
+    const result = await retryContentFetch(article({ id: 'next' }), throttle, d);
+
+    expect(result).toBe('host_deferred');
+    expect(d.onFetchStart).not.toHaveBeenCalled();
     expect(enrich).not.toHaveBeenCalled();
     expect(mockUpdateMany).not.toHaveBeenCalled();
   });
@@ -258,9 +267,12 @@ describe('retryContentFetch', () => {
     ['本文を上書きしないソース', article({ source: { name: 'Hugging Face Papers' } }), fakeEnricher(jest.fn())],
     ['担当の enricher が無い', article(), null],
   ])('%sは取りに行かず、回数を上限にして対象から外す', async (_label, target, enricher) => {
-    const result = await retryContentFetch(target, new HostThrottle(), deps(enricher));
+    const d = deps(enricher);
 
-    expect(result).toEqual({ outcome: 'unsupported', fetched: false });
+    const result = await retryContentFetch(target, new HostThrottle(), d);
+
+    expect(result).toBe('unsupported');
+    expect(d.onFetchStart).not.toHaveBeenCalled();
     expect(updateArgs().data).toMatchObject({
       contentFetchRetries: MAX_CONTENT_FETCH_RETRIES,
       contentFetchRetriedAt: NOW,
@@ -277,7 +289,7 @@ describe('retryContentFetch', () => {
       deps(fakeEnricher(enrich))
     );
 
-    expect(result).toEqual({ outcome: 'unsupported', fetched: false });
+    expect(result).toBe('unsupported');
     expect(enrich).not.toHaveBeenCalled();
     expect(updateArgs().data).toMatchObject({
       skipReason: SkipReason.VIDEO,
@@ -285,13 +297,24 @@ describe('retryContentFetch', () => {
     });
   });
 
-  it('取りに行った後に別の処理が記事を書き換えていたら、理由も書かずに conflict を返す（取りに行ったことは返す）', async () => {
+  it('取りに行った後に別の処理が記事を書き換えていたら、conflict を返す（取りに行ったことは知らせる）', async () => {
     mockUpdateMany.mockResolvedValue({ count: 0 });
+    const d = deps(failingEnricher(403));
 
-    const result = await retryContentFetch(article(), new HostThrottle(), deps(failingEnricher(403)));
+    const result = await retryContentFetch(article(), new HostThrottle(), d);
 
-    expect(result).toEqual({ outcome: 'conflict', fetched: true });
-    expect(mockReport).not.toHaveBeenCalled();
+    expect(result).toBe('conflict');
+    expect(d.onFetchStart).toHaveBeenCalledTimes(1);
+    expect(mockUpdateMany).toHaveBeenCalledTimes(1);
+  });
+
+  it('取りに行った後の書き込みが例外で失敗しても、取りに行ったことは先に知らせてある', async () => {
+    mockUpdateMany.mockRejectedValue(new Error('db down'));
+    const d = deps(failingEnricher(403));
+
+    await expect(retryContentFetch(article(), new HostThrottle(), d)).rejects.toThrow('db down');
+
+    expect(d.onFetchStart).toHaveBeenCalledTimes(1);
   });
 
   it('本文を取れても、別の処理が先に書き換えていたら conflict を返す', async () => {
@@ -300,6 +323,6 @@ describe('retryContentFetch', () => {
 
     const result = await retryContentFetch(article(), new HostThrottle(), deps(enricher));
 
-    expect(result).toEqual({ outcome: 'conflict', fetched: true });
+    expect(result).toBe('conflict');
   });
 });

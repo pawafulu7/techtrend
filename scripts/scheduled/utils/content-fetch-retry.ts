@@ -16,7 +16,8 @@ import { isValidThumbnailUrl } from './content-recovery';
 import {
   describeEnrichmentFailure,
   enrichWithTrace,
-  reportEnrichmentFailure,
+  formatEnrichmentFailure,
+  logEnrichmentFailure,
   type EnrichmentFailure,
 } from './enrichment-failure';
 import {
@@ -131,15 +132,14 @@ export type ContentFetchRetryOutcome =
   | 'unsupported'
   | 'conflict';
 
-export interface ContentFetchRetryResult {
-  outcome: ContentFetchRetryOutcome;
-  /** 記事のページに要求を送ったか（送ったら、書き込みの結果によらず待つ） */
-  fetched: boolean;
-}
-
 export interface ContentFetchRetryDeps {
   getEnricher: (url: string, sourceId: string) => IContentEnricher | null;
   now: () => Date;
+  /**
+   * 記事のページに要求を送る直前に呼ぶ。呼び出し元はこれを見て、後の書き込みが失敗・競合しても待つ
+   * （戻り値で返すと、書き込みが例外を投げたときに伝わらない）
+   */
+  onFetchStart?: () => void;
 }
 
 /** 記事の URL のホスト。読めない URL は記事の ID で分ける（ほかの記事と数をまとめない） */
@@ -157,6 +157,8 @@ export function hostOf(article: Pick<ContentFetchRetryArticle, 'id' | 'url'>): s
  */
 export function isHostLevelFailure(failure: EnrichmentFailure): boolean {
   if (failure.errorCode === 'TIMEOUT' || failure.errorCode === 'NETWORK') return true;
+  // ボット対策の確認ページは、HTTP 200 で返るときもある（Zenn の API など）
+  if (failure.detail === 'challenge') return true;
   const status = failure.status;
   if (status === undefined) return false;
   return status === 401 || status === 403 || status === 429 || status >= 500;
@@ -181,12 +183,15 @@ export class HostThrottle {
 }
 
 /**
- * 書き込みの条件。読んだ後に、本文・回数・時刻・スキップ理由・要約のどれかを別の処理が書いていたら書かない。
- * 本文の状態だけで比べると、同じ記事を 2 つの実行が読んで両方失敗したとき、回数が 2 つ進む
+ * 書き込みの条件。読んだ後に、本文・回数・時刻・スキップ理由・要約・ソースのどれかを別の処理が書いていたら書かない。
+ * 本文の状態だけで比べると、同じ記事を 2 つの実行が読んで両方失敗したとき、回数が 2 つ進む。
+ * ソースは、毎時の収集が同じ arXiv の記事を Hacker News から Hugging Face Papers（本文を上書きしない）へ
+ * 移すことがあるため。読んだときのソースで選んだ enricher の本文を、移した後の記事に書かない
  */
 function unchangedSinceReadWhere(article: ContentFetchRetryArticle): Prisma.ArticleWhereInput {
   return {
     id: article.id,
+    sourceId: article.sourceId,
     skipReason: article.skipReason,
     contentFetchRetries: article.contentFetchRetries,
     contentFetchRetriedAt: article.contentFetchRetriedAt,
@@ -220,7 +225,7 @@ export async function retryContentFetch(
   article: ContentFetchRetryArticle,
   throttle: HostThrottle,
   deps: ContentFetchRetryDeps
-): Promise<ContentFetchRetryResult> {
+): Promise<ContentFetchRetryOutcome> {
   const enricher =
     isYouTubeVideoUrl(article.url) || isEnrichmentSkipped(article.source.name)
       ? null
@@ -232,14 +237,15 @@ export async function retryContentFetch(
       contentFetchRetries: MAX_CONTENT_FETCH_RETRIES,
       contentFetchRetriedAt: deps.now(),
     });
-    return { outcome: written ? 'unsupported' : 'conflict', fetched: false };
+    return written ? 'unsupported' : 'conflict';
   }
 
   const host = hostOf(article);
   if (throttle.shouldDefer(host)) {
-    return { outcome: 'host_deferred', fetched: false };
+    return 'host_deferred';
   }
 
+  deps.onFetchStart?.();
   const attempt = await enrichWithTrace(
     enricher,
     article.url,
@@ -262,26 +268,27 @@ export async function retryContentFetch(
       contentFetchRetries: { increment: 1 },
       contentFetchRetriedAt: now,
     });
-    return { outcome: written ? 'recovered' : 'conflict', fetched: true };
+    return written ? 'recovered' : 'conflict';
   }
 
   const failure = describeEnrichmentFailure(attempt, content?.length || undefined);
+  const enricherName = enricher.constructor.name;
   throttle.recordFetch(host, isHostLevelFailure(failure));
+  // 取れなかった理由（管理画面と次の調査のため）は、回数と同じ書き込みで残す。別に書くと、理由だけが
+  // 書けずに回数が上限へ進んだ記事が、理由の無いまま対象から外れる
   const written = await updateIfUnchanged(article, {
     ...noContentSkipReasonUpdate(article),
+    summaryError: formatEnrichmentFailure(failure, enricherName),
     contentFetchRetries: { increment: 1 },
     contentFetchRetriedAt: deps.now(),
   });
-  if (!written) return { outcome: 'conflict', fetched: true };
-  // 取れなかった理由で summaryError を書き直す（管理画面と次の調査のため。同じ理由なら書かない）
-  await reportEnrichmentFailure({
-    article,
-    remainingContent: null,
+  logEnrichmentFailure({
+    url: article.url,
     failure,
-    enricherName: enricher.constructor.name,
+    enricherName,
     sourceId: article.sourceId,
     sourceName: article.source.name,
     phase: 'retry',
   });
-  return { outcome: 'failed', fetched: true };
+  return written ? 'failed' : 'conflict';
 }

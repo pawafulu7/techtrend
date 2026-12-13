@@ -155,6 +155,44 @@ export function shouldReportPostSaveFailure({
   return !validateArticleContent({ content: feedContent ?? null }).valid;
 }
 
+/**
+ * 本文を取れなかった理由をログに出す（DB には書かない）。
+ * 理由を別の書き込みと一緒に保存する呼び出し元（retry-content-fetch.ts）が、ログだけを使う
+ */
+export function logEnrichmentFailure({
+  url,
+  failure,
+  enricherName,
+  sourceId,
+  sourceName,
+  phase,
+}: {
+  url: string;
+  failure: EnrichmentFailure;
+  enricherName: string;
+  sourceId: string;
+  sourceName: string;
+  phase: ReportEnrichmentFailureParams['phase'];
+}): void {
+  logger.warn(
+    {
+      url,
+      sourceId,
+      sourceName,
+      enricher: enricherName,
+      phase,
+      errorCode: failure.errorCode,
+      status: failure.status,
+      detail: failure.detail,
+      errorName: failure.errorName,
+    },
+    '[Enrichment] failed'
+  );
+  console.error(
+    `   [WARN] エンリッチメント失敗: ${formatEnrichmentFailure(failure, enricherName)}`
+  );
+}
+
 interface ReportEnrichmentFailureParams {
   /** 本文の状態（contentLength・contentUpdatedAt）は読んだときの値。書く前に変わっていたら書かない */
   article: {
@@ -198,23 +236,7 @@ export async function reportEnrichmentFailure({
   // 動画は本文を取る手段が無い（YouTubeEnricher はサムネイルだけ）ので失敗ではない。VIDEO の印が付く
   if (isYouTubeVideoUrl(article.url)) return;
 
-  logger.warn(
-    {
-      url: article.url,
-      sourceId,
-      sourceName,
-      enricher: enricherName,
-      phase,
-      errorCode: failure.errorCode,
-      status: failure.status,
-      detail: failure.detail,
-      errorName: failure.errorName,
-    },
-    '[Enrichment] failed'
-  );
-  console.error(
-    `   [WARN] エンリッチメント失敗: ${formatEnrichmentFailure(failure, enricherName)}`
-  );
+  logEnrichmentFailure({ url: article.url, failure, enricherName, sourceId, sourceName, phase });
 
   if (validateArticleContent({ content: remainingContent ?? null }).valid) return;
 
