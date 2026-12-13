@@ -155,6 +155,44 @@ export function shouldReportPostSaveFailure({
   return !validateArticleContent({ content: feedContent ?? null }).valid;
 }
 
+/**
+ * 本文を取れなかった理由をログに出す（DB には書かない）。
+ * 理由を別の書き込みと一緒に保存する呼び出し元（retry-content-fetch.ts）が、ログだけを使う
+ */
+export function logEnrichmentFailure({
+  url,
+  failure,
+  enricherName,
+  sourceId,
+  sourceName,
+  phase,
+}: {
+  url: string;
+  failure: EnrichmentFailure;
+  enricherName: string;
+  sourceId: string;
+  sourceName: string;
+  phase: ReportEnrichmentFailureParams['phase'];
+}): void {
+  logger.warn(
+    {
+      url,
+      sourceId,
+      sourceName,
+      enricher: enricherName,
+      phase,
+      errorCode: failure.errorCode,
+      status: failure.status,
+      detail: failure.detail,
+      errorName: failure.errorName,
+    },
+    '[Enrichment] failed'
+  );
+  console.error(
+    `   [WARN] エンリッチメント失敗: ${formatEnrichmentFailure(failure, enricherName)}`
+  );
+}
+
 interface ReportEnrichmentFailureParams {
   /** 本文の状態（contentLength・contentUpdatedAt）は読んだときの値。書く前に変わっていたら書かない */
   article: {
@@ -169,8 +207,11 @@ interface ReportEnrichmentFailureParams {
   enricherName: string;
   sourceId: string;
   sourceName: string;
-  /** post-save（新しい記事）か self-heal（本文の無い既存記事の取り直し） */
-  phase: 'post-save' | 'self-heal';
+  /**
+   * post-save（新しい記事）・self-heal（フィードに載っている、本文の無い既存記事の取り直し）・
+   * retry（フィードから外れた記事の取り直し。retry-content-fetch.ts）
+   */
+  phase: 'post-save' | 'self-heal' | 'retry';
 }
 
 /**
@@ -195,23 +236,7 @@ export async function reportEnrichmentFailure({
   // 動画は本文を取る手段が無い（YouTubeEnricher はサムネイルだけ）ので失敗ではない。VIDEO の印が付く
   if (isYouTubeVideoUrl(article.url)) return;
 
-  logger.warn(
-    {
-      url: article.url,
-      sourceId,
-      sourceName,
-      enricher: enricherName,
-      phase,
-      errorCode: failure.errorCode,
-      status: failure.status,
-      detail: failure.detail,
-      errorName: failure.errorName,
-    },
-    '[Enrichment] failed'
-  );
-  console.error(
-    `   [WARN] エンリッチメント失敗: ${formatEnrichmentFailure(failure, enricherName)}`
-  );
+  logEnrichmentFailure({ url: article.url, failure, enricherName, sourceId, sourceName, phase });
 
   if (validateArticleContent({ content: remainingContent ?? null }).valid) return;
 

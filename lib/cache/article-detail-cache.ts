@@ -285,6 +285,17 @@ export class ArticleDetailCache {
   }
 
   /**
+   * 記事の詳細（本文・要約）のキャッシュだけを捨てる。invalidateArticle と違い関連記事の鍵は走査しない
+   * （SCAN はキー空間全体をなめるので、多くの記事を捨てると遅い）。本文を埋めただけで関連記事の並びが
+   * 変わらない、一括の処理で使う
+   */
+  async invalidateArticleDetails(articleIds: string[]): Promise<void> {
+    for (const articleId of articleIds) {
+      await this.cache.delete(`article:${articleId}:with-relations`);
+    }
+  }
+
+  /**
    * 全関連記事キャッシュを無効化
    * 非表示トグル時など、関連記事の表示が変わる可能性がある場合に使用
    */

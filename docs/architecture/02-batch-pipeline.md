@@ -58,6 +58,7 @@ flowchart LR
     QualityCheck["quality-check.ts<br/>1 日 1 回"]
     AutoRegen["auto-regenerate-low-quality.ts"]
     FixTranslations["fix-missing-translations.ts<br/>4 時間毎"]
+    RetryContent["retry-content-fetch.ts<br/>1 日 1 回"]
     TrendReport["generate-trend-report.ts<br/>1 日 1 回"]
     DiffSummary["generate-diff-summaries.ts<br/>週次"]
     Changelog["collect-changelog.ts<br/>1 日 1 回"]
@@ -81,6 +82,7 @@ flowchart LR
     ArticleDB --> QualityCheck
     AutoRegen --> ArticleDB
     FixTranslations --> ArticleDB
+    RetryContent -->|"本文・要約"| ArticleDB
     TrendReport --> TrendReportDB
     DiffSummary --> DiffSummaryDB
     Changelog --> ChangelogDB
@@ -109,6 +111,7 @@ flowchart LR
 | `GenerateTags` | `scripts/scheduled/generate-tags.ts` | `scheduler-tags`（1 日 2 回） | 2 種類を取得して処理する: ①`tags: { none: {} }`（タグ未付与）最大 25 件（`generate-tags.ts:91-101`）②`article` タグのみが付いた記事 最大 25 件（`:103-127`）。1 回の実行で最大 50 件 |
 | `QualityCheck`、`AutoRegen` | `scripts/scheduled/quality-check.ts --days 7`、`scripts/scheduled/auto-regenerate-low-quality.ts --threshold 70 --limit 10` | `scheduler-quality-auto`（1 日 1 回、別のステップ） | `QualityCheck` は過去 7 日分の要約を要約生成と同じ判定（`lib/ai/service/quality-checker.ts`）で採点し、分布と 70 点未満の記事をログに出すだけで、DB には書かない。`AutoRegen` は「`qualityScore < 70` かつ版が古い」記事を抽出して作り直す。2 つの間にデータの受け渡しは無い（#833） |
 | `FixTranslations` | `scripts/scheduled/fix-missing-translations.ts` | `scheduler-translation-fix`（4 時間毎） | `translatedTitle IS NULL` かつ `titleTranslationSkippedAt IS NULL` の英語の記事を訳す。モデルが要約あり・なしの両方で原文のまま返したか安全性のフィルタで止めた記事（製品名と版だけのタイトルなど）は `titleTranslationSkippedAt` に印を付けて以後の対象から外す（`lib/ai/translator/backfill-title-translation.ts`）。Gemini の呼び出しが 1 件も届かなかった回は終了コード 1（`lib/ai/gemini-call-tally.ts`。タグ生成・changelog も同じ） |
+| `RetryContent` | `scripts/scheduled/retry-content-fetch.ts`（`scripts/scheduled/utils/content-fetch-retry.ts`） | `scheduler-content-retry`（1 日 1 回） | 毎時の収集はフィードに載っている間しか本文を取り直さないので、フィードから外れた本文の無い記事（要約なし、`skipReason` が `CONTENT_FETCH_FAILED` か NULL）を取り直す。回数（`contentFetchRetries`）ごとに間隔を空け（取り込みから 1 日、前回から 3・7・14 日）、4 回で諦める。期限の来た 2 回目以降を先に取り直す。1 回の実行で同じホストに取りに行くのは 10 件までで、ホスト側の理由（401・403・429・5xx・ボット対策の確認ページ・時間切れ・通信の失敗）で続けて 3 回断られたら、その実行ではそのホストを見送る（見送った記事は回数を使わない）。取れた記事は要約まわりを戻して `generateSummaries({ articleIds })` で要約を作る（前回までに取れたのに要約の無い記事も一緒に作る）。1 回 300 件・40 分まで。要約は前回からの持ち越しを先に、同時に作る数ずつ作り、ワークフローの上限に収まらなくなる時刻を過ぎたら新しく始めない。1 件も作れないまま失敗が続いたら止める（残りは次の実行が拾う） |
 | `EmbeddingWorker` | `scripts/scheduled/run-embedding-worker.ts`（`lib/workers/embedding-worker.ts` → `lib/workers/job-processor.ts` 経由で `lib/rag/article-embedding-pipeline.ts` を実行） | `scheduler-embedding-worker`（30 分毎） | `EmbeddingJob` の PENDING を処理し、`INSERT INTO "ArticleEmbedding"`（title/summary のみ）を実行。要約の埋め込みを書いた記事は、興味の分野の点数（`ArticleInterestScore`）も書き直し（`lib/personalization/interest-scores.ts`。書けなければジョブを失敗にして再試行する）、1 件以上書いたら一覧とダイジェストのキャッシュを捨てる。`ArticleChunk` へは書き込まない（注記参照） |
 | `TrendReport` | `scripts/scheduled/generate-trend-report.ts` | `scheduler-trend-report`（1 日 1 回） | `TrendReportGenerator` サービスが `TrendReport` を生成 |
 | `DiffSummary` | `scripts/scheduled/generate-diff-summaries.ts --week <ISO週> --force` | `scheduler-diff-summary`（週次、月曜 JST 06:00） | 対象週の記事から差分要約を `DiffSummary` に upsert。実行後 Redis の `@techtrend/cache:diff-summary*` キーを削除 |
@@ -122,7 +125,7 @@ flowchart LR
 
 ## 定期実行ワークフロー一覧
 
-2026-10-25 時点、`.github/workflows/scheduler-*.yml` 全 14 本。
+2026-12-13 時点、`.github/workflows/scheduler-*.yml` 全 15 本。
 
 | workflow | cron (UTC) | JST | 実行スクリプト（YAML の実行順） | 主な書き込み先 |
 |----------|-----------|-----|--------------------------------|----------------|
@@ -133,6 +136,7 @@ flowchart LR
 | `scheduler-daily-quality` | `0 2 * * *` | 11:00 | `manage-quality-scores.ts calculate` | `Article`（qualityScore と qualityScoreComputedAt） |
 | `scheduler-quality-auto` | `30 6 * * *` | 15:30 | `quality-check.ts --days 7` → `auto-regenerate-low-quality.ts --threshold 70 --limit 10` → `manage-summaries.ts missing --days 3 --batch 10` | `Article`（再生成後の要約/スコア・欠けていた要約） |
 | `scheduler-translation-fix` | `30 */4 * * *` | 4時間毎（01:30, 05:30, 09:30, 13:30, 17:30, 21:30） | `fix-missing-translations.ts` | `Article`（translatedTitle・titleTranslationSkippedAt） |
+| `scheduler-content-retry` | `20 18 * * *` | 03:20 | `retry-content-fetch.ts` | `Article`（content・要約・contentFetchRetries・contentFetchRetriedAt） |
 | `scheduler-embedding-worker` | `*/30 * * * *` | 30分毎（UTC と同一パターン） | `recover-stuck-embeddings.ts --age=30 --limit=100` → `run-embedding-worker.ts` → `assign-stories.ts` | `EmbeddingJob`（止まったジョブを PENDING に戻す）, `ArticleEmbedding`, `Article`（storyId・storySize） |
 | `scheduler-off-topic` | `40 * * * *` | 毎時40分 | `classify-off-topic.ts` | `Article`（isOffTopic・offTopicCheckedAt） |
 | `scheduler-trend-report` | `30 5 * * *` | 14:30 | `generate-trend-report.ts --type daily`（入力省略時） | `TrendReport` |
@@ -141,7 +145,7 @@ flowchart LR
 | `scheduler-cleanup` | `0 17 * * 5`（金曜） | 土曜02:00 | `clean-tags.ts` | `Tag`, `_ArticleToTag`（空文字名タグの削除・タグ統合）, `TagCategoryMapping`（統合先へ移送） |
 | `scheduler-personalization` | `45 19 * * 0`（日曜） | 月曜04:45 | `refresh-personalization.ts` | `TagCategoryMapping`（パターンに合わせる）, `InterestCategory`（重心）, `ArticleInterestScore`（全件の書き直し） |
 
-全 14 本とも `workflow_dispatch`（`confirm: YES` 入力必須）で手動起動も可能。全ワークフローに `if: failure()` の Slack 通知ステップがある。
+全 15 本とも `workflow_dispatch`（`confirm: YES` 入力必須）で手動起動も可能。全ワークフローに `if: failure()` の Slack 通知ステップがある。
 
 ---
 

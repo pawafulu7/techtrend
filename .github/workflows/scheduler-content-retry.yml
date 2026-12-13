@@ -1,0 +1,57 @@
+name: Scheduler - Content Fetch Retry (Daily)
+
+on:
+  schedule:
+    - cron: '20 18 * * *' # JST 03:20 (UTC 18:20)
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: "Type 'YES' to confirm manual execution"
+        required: true
+        type: string
+        default: "NO"
+
+concurrency:
+  # 確認の無い手動起動（confirm が YES でない）は何もせずに終わるので、別のグループに入れる。同じグループだと、
+  # 待っている定期の回や YES の起動を置き換えて取り消す（GitHub は待ちを 1 つしか持たない）
+  group: techtrend-scheduler-${{ github.workflow }}-${{ github.ref }}${{ (github.event_name == 'workflow_dispatch' && github.event.inputs.confirm != 'YES') && format('-unconfirmed-{0}', github.run_id) || '' }}
+  # 実行中の回は途中で止めない（取り直しと要約の途中で止まると、その回の集計とキャッシュの破棄が出ない）
+  cancel-in-progress: false
+
+jobs:
+  content-retry:
+    if: github.event_name != 'workflow_dispatch' || (github.event_name == 'workflow_dispatch' && github.event.inputs.confirm == 'YES')
+    runs-on: ubuntu-latest
+    # 取り直しは 40 分で打ち切り（--max-minutes の既定）、残りは次の日に回す。その後に取れた記事の要約を作り、
+    # スクリプトの開始から「82 分 − 1 件の上限（SUMMARY_TIMEOUT）」を過ぎたら新しく始めない（残りは次の実行が拾う）。
+    # 82 分は、この上限から準備（npm ci など）の時間を引いた値（retry-content-fetch.ts の RUN_BUDGET_MINUTES）
+    timeout-minutes: 90
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v7
+      - name: Scheduler setup
+        uses: ./.github/actions/scheduler-setup
+        with:
+          database_url: ${{ secrets.DATABASE_URL }}
+      - name: Retry fetching content of articles without it
+        env:
+          NODE_ENV: production
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
+          REDIS_URL: ${{ secrets.REDIS_URL }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_SUMMARY_SERVICE_TIER: ${{ vars.GEMINI_SUMMARY_SERVICE_TIER }}
+          GEMINI_SUMMARY_FLEX_TIMEOUT_MS: ${{ vars.GEMINI_SUMMARY_FLEX_TIMEOUT_MS }}
+          SUMMARY_TIMEOUT: ${{ vars.SUMMARY_TIMEOUT }}
+          # 新着の Slack 通知は渡さない。取り直した記事は取り込みから日が経っていて、新着として知らせるものではないため
+        run: npx tsx scripts/scheduled/retry-content-fetch.ts
+      - name: Notify failure to Slack
+        if: failure()
+        env:
+          SLACK_WEBHOOK_URL: ${{ secrets.SLACK_WEBHOOK_URL }}
+        run: |
+          if [ -n "$SLACK_WEBHOOK_URL" ]; then
+            curl -sf -X POST "$SLACK_WEBHOOK_URL" \
+              -H 'Content-type: application/json' \
+              -d "{\"text\":\"[TechTrend] ${{ github.workflow }} failed: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}\"}"
+          fi
