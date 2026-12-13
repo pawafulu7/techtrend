@@ -139,7 +139,7 @@ export interface ContentFetchRetryDeps {
    * 記事のページに要求を送る直前に呼ぶ。呼び出し元はこれを見て、後の書き込みが失敗・競合しても待つ
    * （戻り値で返すと、書き込みが例外を投げたときに伝わらない）
    */
-  onFetchStart?: () => void;
+  onFetchStart: () => void;
 }
 
 /** 記事の URL のホスト。読めない URL は記事の ID で分ける（ほかの記事と数をまとめない） */
@@ -245,7 +245,7 @@ export async function retryContentFetch(
     return 'host_deferred';
   }
 
-  deps.onFetchStart?.();
+  deps.onFetchStart();
   const attempt = await enrichWithTrace(
     enricher,
     article.url,
@@ -274,14 +274,7 @@ export async function retryContentFetch(
   const failure = describeEnrichmentFailure(attempt, content?.length || undefined);
   const enricherName = enricher.constructor.name;
   throttle.recordFetch(host, isHostLevelFailure(failure));
-  // 取れなかった理由（管理画面と次の調査のため）は、回数と同じ書き込みで残す。別に書くと、理由だけが
-  // 書けずに回数が上限へ進んだ記事が、理由の無いまま対象から外れる
-  const written = await updateIfUnchanged(article, {
-    ...noContentSkipReasonUpdate(article),
-    summaryError: formatEnrichmentFailure(failure, enricherName),
-    contentFetchRetries: { increment: 1 },
-    contentFetchRetriedAt: deps.now(),
-  });
+  // 書き込みが例外で失敗しても理由が残るよう、ログは先に出す
   logEnrichmentFailure({
     url: article.url,
     failure,
@@ -289,6 +282,14 @@ export async function retryContentFetch(
     sourceId: article.sourceId,
     sourceName: article.source.name,
     phase: 'retry',
+  });
+  // 取れなかった理由（管理画面と次の調査のため）は、回数と同じ書き込みで残す。別に書くと、理由だけが
+  // 書けずに回数が上限へ進んだ記事が、理由の無いまま対象から外れる
+  const written = await updateIfUnchanged(article, {
+    ...noContentSkipReasonUpdate(article),
+    summaryError: formatEnrichmentFailure(failure, enricherName),
+    contentFetchRetries: { increment: 1 },
+    contentFetchRetriedAt: deps.now(),
   });
   return written ? 'failed' : 'conflict';
 }

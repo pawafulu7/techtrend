@@ -10,6 +10,7 @@ import { resolveEnrichSleepMs } from './utils/enrich-sleep';
 
 import { isDuplicate } from '@/lib/articles/duplicate-detection';
 import { cacheInvalidator } from '@/lib/cache/cache-invalidator';
+import { articleDetailCache } from '@/lib/cache/article-detail-cache';
 import { adjustTimezoneForArticle } from '@/lib/utils/date';
 import { CategoryClassifier } from '@/lib/articles/category-classifier';
 import { normalizeTag } from '@/lib/tags/tag-input-normalizer';
@@ -94,6 +95,11 @@ interface ProcessSourceResult {
   duplicates: number;
   updated: number;
   newArticleIds: string[];
+  /**
+   * 本文の無かった既存記事に本文を入れた記事。詳細ページのキャッシュを捨てる（要約が失敗すると、
+   * 要約の処理が捨てないので、本文の無い古い詳細が残る）
+   */
+  contentFilledArticleIds: string[];
   articles: ArticleInfo[];
   /**
    * フィードから取得できた生アイテム数（フェッチャーが返した articles 件数）。
@@ -123,7 +129,7 @@ async function processSource({
 }: ProcessSourceContext): Promise<ProcessSourceResult> {
   const startTime = Date.now();
   const sourceName = source.name;
-  const result: ProcessSourceResult = { newArticles: 0, duplicates: 0, updated: 0, newArticleIds: [], articles: [] };
+  const result: ProcessSourceResult = { newArticles: 0, duplicates: 0, updated: 0, newArticleIds: [], contentFilledArticleIds: [], articles: [] };
   let newCount = 0;
   let duplicateCount = 0;
   let updatedCount = 0;
@@ -207,7 +213,8 @@ async function processSource({
 
           // はてぶ・ニュースレター・リンクを集めるソース経由 → 企業ブログなどの場合、sourceIdを更新（それらには移さない）
           // （content補完のCASとは独立させて適用する）
-          if (await transferSourceIfNeeded(existing, source.id)) {
+          const transferred = await transferSourceIfNeeded(existing, source.id);
+          if (transferred) {
             console.error(`   [INFO] sourceId更新: ${source.name} <- ${existing.sourceId}`);
             articleUpdated = true;
           }
@@ -223,6 +230,7 @@ async function processSource({
               );
               if (filled) {
                 articleUpdated = true;
+                result.contentFilledArticleIds.push(existing.id);
                 debugLog(`   既存記事を更新（content補完）: ${article.title.substring(0, 50)}...`);
               } else {
                 debugLog(`   既存記事の更新スキップ（並行更新で本文既存）: ${article.title.substring(0, 50)}...`);
@@ -267,10 +275,12 @@ async function processSource({
                       };
 
                       // 並列実行中の他ソースが先に本文を書き込んでいた場合に上書きしないよう、
-                      // contentLength が null/0 のままであることを条件に更新する（CAS）
+                      // contentLength が null/0 のままであることを条件に更新する（CAS）。
+                      // 取得中に他ソースが記事を付け替えていたら（本文を上書きしない Hugging Face Papers など）書かない
                       const { count } = await prisma.article.updateMany({
                         where: {
                           id: existing.id,
+                          sourceId: transferred ? source.id : existing.sourceId,
                           OR: [{ contentLength: null }, { contentLength: 0 }],
                         },
                         data: enricherUpdates,
@@ -278,6 +288,7 @@ async function processSource({
 
                       if (count > 0) {
                         articleUpdated = true;
+                        result.contentFilledArticleIds.push(existing.id);
                         // PDF / SLIDE（恒久スキップ）は要約生成キューに入れない
                         if (isSummaryEligible) {
                           result.newArticleIds.push(existing.id);
@@ -533,6 +544,7 @@ async function processSource({
               );
               if (filled) {
                 articleUpdated = true;
+                result.contentFilledArticleIds.push(latestExisting.id);
               } else {
                 debugLog(`   P2002リカバリ更新スキップ（並行更新で本文既存）: ${article.title.substring(0, 50)}...`);
               }
@@ -657,6 +669,7 @@ async function collectFeeds(sourceTypes?: string[]): Promise<CollectResult> {
     let totalDuplicates = 0;
     let totalUpdated = 0;
     const newArticleIds: string[] = [];
+    const contentFilledArticleIds: string[] = [];
     const allArticles: ArticleInfo[] = [];
     // Issue #636: ソース単位の失敗・0件収集を可視化するための観測用リスト
     const rejectedSourceNames: string[] = [];
@@ -671,6 +684,7 @@ async function collectFeeds(sourceTypes?: string[]): Promise<CollectResult> {
         totalDuplicates += result.value.duplicates;
         totalUpdated += result.value.updated;
         newArticleIds.push(...result.value.newArticleIds);
+        contentFilledArticleIds.push(...result.value.contentFilledArticleIds);
         allArticles.push(...result.value.articles);
 
         if (result.value.fetchErrorCount && result.value.fetchErrorCount > 0) {
@@ -705,6 +719,7 @@ async function collectFeeds(sourceTypes?: string[]): Promise<CollectResult> {
       console.error('[INFO] キャッシュを無効化中...');
       try {
         await cacheInvalidator.onBulkImport();
+        await articleDetailCache.invalidateArticleDetails(contentFilledArticleIds);
       } catch (error) {
         console.error(
           '[WARN] キャッシュ無効化でエラーが発生しましたが、記事収集は成功しています:',

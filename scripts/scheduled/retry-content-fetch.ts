@@ -41,12 +41,13 @@ const CANDIDATE_POOL_FACTOR = 5;
 /** 前回までに取り直せたのに要約の無い記事を、1 回に作り直す数の上限 */
 const MAX_PENDING_SUMMARIES = 100;
 /**
- * 要約は、この数ずつ作り、各回の前に時間を確かめる。generateSummaries は途中で止められないため、
- * まとめて渡すと、ワークフローの上限（90 分）で強制終了され、集計とキャッシュの無効化が出ないことがある
+ * スクリプトに使える時間（分）。ワークフローの上限（90 分）から、準備（npm ci など）の時間を引いた値。
+ * 要約は、同時に作る数（SUMMARY_CONCURRENCY）ずつ generateSummaries に渡し、各回の前に時間を確かめる。
+ * generateSummaries は途中で止められないので、この時間から 1 件の上限（SUMMARY_TIMEOUT）を引いた時刻を
+ * 過ぎたら、新しく始めない。強制終了されると、集計とキャッシュの無効化が出ないため。
+ * 残りの記事は、次の実行が「取れたのに要約の無い記事」として拾う
  */
-const SUMMARY_CHUNK_SIZE = 15;
-/** 開始から要約を新しく始めない時間（分）。残りの記事は、次の実行が「取れたのに要約の無い記事」として拾う */
-const SUMMARY_DEADLINE_MINUTES = 70;
+const RUN_BUDGET_MINUTES = 82;
 const CACHE_INVALIDATION_TIMEOUT_MS = 30_000;
 
 const KNOWN_ARGS = ['--dry-run', '--limit=', '--max-minutes='];
@@ -85,9 +86,7 @@ async function invalidateCaches(articleIds: string[] = []): Promise<void> {
     await Promise.race([
       (async () => {
         await cacheInvalidator.onBulkImport();
-        for (const id of articleIds) {
-          await articleDetailCache.invalidateArticle(id);
-        }
+        await articleDetailCache.invalidateArticleDetails(articleIds);
       })(),
       new Promise((_, reject) =>
         setTimeout(
@@ -114,6 +113,10 @@ async function main(): Promise<number> {
   const dryRun = process.argv.includes('--dry-run');
   const limit = readPositiveInt('limit', DEFAULT_LIMIT);
   const deadline = startedAt + readPositiveInt('max-minutes', DEFAULT_MAX_MINUTES) * 60_000;
+  const summaryDeadline = startedAt + RUN_BUDGET_MINUTES * 60_000 - env.SUMMARY_TIMEOUT;
+  if (deadline >= summaryDeadline) {
+    logger.warn({ summaryDeadline: new Date(summaryDeadline) }, '--max-minutes leaves no time for summaries');
+  }
   const where = contentFetchRetryWhere(new Date());
 
   if (dryRun) {
@@ -132,7 +135,8 @@ async function main(): Promise<number> {
     await prisma.article.findMany({
       where: recoveredWithoutSummaryWhere(),
       select: { id: true },
-      orderBy: { contentFetchRetriedAt: 'desc' },
+      // 古い順。今回取れた記事より先に作るので、時間切れで後回しにされ続けない
+      orderBy: { contentFetchRetriedAt: 'asc' },
       take: MAX_PENDING_SUMMARIES,
     })
   ).map((a) => a.id);
@@ -193,7 +197,7 @@ async function main(): Promise<number> {
     }
   }
 
-  const summaryIds = [...new Set([...recoveredIds, ...pendingSummaryIds])];
+  const summaryIds = [...new Set([...pendingSummaryIds, ...recoveredIds])];
   let generated = 0;
   let summaryErrors = 0;
   let summaryFailed = false;
@@ -201,25 +205,45 @@ async function main(): Promise<number> {
   if (summaryIds.length > 0) {
     // 本文が入った記事を一覧と詳細に反映するため、要約の前後でキャッシュを捨てる（collect-feeds.ts と同じ）
     if (recoveredIds.length > 0) await invalidateCaches(recoveredIds);
-    const summaryDeadline = startedAt + SUMMARY_DEADLINE_MINUTES * 60_000;
-    // 要約が要るときだけ読み込む（型の付く動的 import）
-    const { generateSummaries } = await import('./generate-summaries');
-    for (let i = 0; i < summaryIds.length; i += SUMMARY_CHUNK_SIZE) {
-      if (Date.now() >= summaryDeadline) {
-        summaryDeferred = summaryIds.length - i;
-        logger.info({ summaryDeferred }, 'Reached the summary time limit; the rest is left for the next run');
-        break;
+    const chunkSize = env.SUMMARY_CONCURRENCY;
+    // 試し終えた数（残りを summary_deferred に出す）
+    let summaryDone = 0;
+    try {
+      // 要約が要るときだけ読み込む（型の付く動的 import）
+      const { generateSummaries } = await import('./generate-summaries');
+      for (let i = 0; i < summaryIds.length; i += chunkSize) {
+        if (Date.now() >= summaryDeadline) {
+          summaryDeferred = summaryIds.length - i;
+          logger.info({ summaryDeferred }, 'Reached the summary time limit; the rest is left for the next run');
+          break;
+        }
+        // 要約の失敗（モデルの提供終了・API キーの不備など）は、例外ではなく記事ごとの失敗として返り、
+        // 記事に品質の失敗の印が付く。1 件も作れないまま失敗が続いたら、残りに印を付けないよう止める
+        if (generated === 0 && summaryErrors >= env.MIN_PROCESSED_FOR_FAILURE) {
+          summaryDeferred = summaryIds.length - i;
+          logger.error({ summaryErrors, summaryDeferred }, 'Summaries keep failing; the rest is left for the next run');
+          break;
+        }
+        // 選んだ後に別の処理が要約を作った・印を付けた記事は作らない（generateSummaries は ID と要約の有無しか見ない）
+        const chunk = (
+          await prisma.article.findMany({
+            where: {
+              AND: [{ id: { in: summaryIds.slice(i, i + chunkSize) } }, recoveredWithoutSummaryWhere()],
+            },
+            select: { id: true },
+          })
+        ).map((a) => a.id);
+        if (chunk.length > 0) {
+          const result = await generateSummaries({ articleIds: chunk });
+          generated += result.generated;
+          summaryErrors += result.errors;
+        }
+        summaryDone = Math.min(i + chunkSize, summaryIds.length);
       }
-      try {
-        const result = await generateSummaries({ articleIds: summaryIds.slice(i, i + SUMMARY_CHUNK_SIZE) });
-        generated += result.generated;
-        summaryErrors += result.errors;
-      } catch (error) {
-        // 例外はモデルの提供終了・設定の不備など全体に及ぶ失敗なので、残りも試さない
-        summaryFailed = true;
-        logger.error({ errorSummary: summarizeError(error) }, 'Summary generation failed');
-        break;
-      }
+    } catch (error) {
+      summaryDeferred = summaryIds.length - summaryDone;
+      summaryFailed = true;
+      logger.error({ errorSummary: summarizeError(error) }, 'Summary generation failed');
     }
     if (generated > 0) await invalidateCaches();
   }
