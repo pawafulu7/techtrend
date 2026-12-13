@@ -113,7 +113,14 @@ async function main(): Promise<number> {
   const dryRun = process.argv.includes('--dry-run');
   const limit = readPositiveInt('limit', DEFAULT_LIMIT);
   const deadline = startedAt + readPositiveInt('max-minutes', DEFAULT_MAX_MINUTES) * 60_000;
-  const summaryDeadline = startedAt + RUN_BUDGET_MINUTES * 60_000 - env.SUMMARY_TIMEOUT;
+  // 1 件の上限（SUMMARY_TIMEOUT）は、要求の前の待ち（最大 SUMMARY_REQUEST_DELAY）の後から測るので、その分と、
+  // 要約の後のキャッシュの破棄の時間も引く
+  const summaryDeadline =
+    startedAt +
+    RUN_BUDGET_MINUTES * 60_000 -
+    env.SUMMARY_TIMEOUT -
+    env.SUMMARY_REQUEST_DELAY -
+    CACHE_INVALIDATION_TIMEOUT_MS;
   if (deadline >= summaryDeadline) {
     logger.warn({ summaryDeadline: new Date(summaryDeadline) }, '--max-minutes leaves no time for summaries');
   }
