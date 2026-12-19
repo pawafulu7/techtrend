@@ -76,6 +76,17 @@ function isExactExcludedSection(text: string): boolean {
   return EXACT_EXCLUDED_SECTIONS.has(normalizeSectionName(text));
 }
 
+/**
+ * 年の振り返りの号の編集後記（リンクの無い表）の文。2026 年の年末号の実物:
+ * - Frontend Focus: 「this week's issue looks back at how the year shook out」
+ * - Node Weekly・Postgres Weekly: 「This is the final issue of 2026, so we're looking back at ...」
+ * この号は1年の記事を地の文の中のリンクで紹介し、記事の欄が無いので記事を1本も取り出せない。
+ * 次の号が出るまで最新の2号に残り、そのままでは収集のジョブが毎回失敗する
+ * （2026-12-16 から 12-19 の Scheduler - Scraping Twice Daily）
+ */
+const YEAR_IN_REVIEW_NOTE =
+  /\bfinal issue of (?:the year|\d{4})\b|\blook(?:s|ing)? back at\b[^.!?]{0,80}\b(?:year|\d{4})\b/i;
+
 export function isArticleSection(section: string): boolean {
   return section === LEAD_SECTION || ARTICLE_SECTION.test(section);
 }
@@ -112,6 +123,7 @@ export function extractCooperpressIssue(
   const items: ExtractedItem[] = [];
   const excluded: Record<string, number> = {};
   let section = LEAD_SECTION;
+  let yearInReview = false;
 
   const leaves = $('table').filter(
     (_, table) => $(table).find('table').length === 0
@@ -122,6 +134,8 @@ export function extractCooperpressIssue(
 
     // 欄の見出し: リンクが無く短い表。誌名の見出しの下は、まだ最初の欄。特集の見出しは欄を変えない
     if ($table.find('a').length === 0) {
+      // 編集後記は記事の紹介文と違ってリンクを持たないので、ここで見る（紹介文の語で誤判定しないため）
+      if (YEAR_IN_REVIEW_NOTE.test(text)) yearInReview = true;
       if (!text || text.length >= SECTION_HEADER_MAX_LENGTH) return;
       if (lettersOnly(text) === lettersOnly(newsletterName)) {
         section = LEAD_SECTION;
@@ -152,7 +166,7 @@ export function extractCooperpressIssue(
     }
   });
 
-  return { items, excluded };
+  return { items, excluded, yearInReview };
 }
 
 function findItems(

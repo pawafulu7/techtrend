@@ -16,6 +16,7 @@ import type { Source } from '@/lib/prisma-exports';
 
 const FIXTURES = path.join(__dirname, '../../fixtures/feeds/newsletters');
 const COOPERPRESS_ISSUE = fs.readFileSync(path.join(FIXTURES, 'cooperpress-issue.html'), 'utf8');
+const COOPERPRESS_YEAR_IN_REVIEW = fs.readFileSync(path.join(FIXTURES, 'cooperpress-year-in-review-issue.html'), 'utf8');
 const SRE_ISSUE = fs.readFileSync(path.join(FIXTURES, 'sre-weekly-issue.html'), 'utf8');
 const DEW_ISSUE = fs.readFileSync(path.join(FIXTURES, 'data-engineering-weekly-issue.html'), 'utf8');
 
@@ -205,6 +206,78 @@ describe('CuratedNewsletterFetcher: Cooperpress', () => {
     const sponsorOnly = COOPERPRESS_ISSUE.match(/<table[^>]*><tr><td[^>]*>\s*<p><span[^>]*><a href="https:\/\/javascriptweekly\.com\/link\/1004\/rss"[\s\S]*?<\/table>/)?.[0];
     expect(sponsorOnly).toContain('sponsor');
     installFetch(feedXml([{ title: 'Issue 901', link: 'https://javascriptweekly.com/issues/901', daysAgo: 1, html: `<table><tr><td>${sponsorOnly}</td></tr></table>` }]));
+
+    const { articles, errors } = await jsWeekly().fetch();
+
+    expect(articles).toEqual([]);
+    expect(errors.some((e) => e instanceof SourceFormatError)).toBe(true);
+  });
+
+  // 編集後記の文は 2026 年の年末号の実物（Node Weekly・Postgres Weekly と Frontend Focus）
+  it.each([
+    "🎄 This is the final issue of 2026, so we're looking back at what happened this year.",
+    "🎄 With 2026 coming to a close, this week's issue looks back at how the year shook out.",
+  ])(
+    '年の振り返りの号（編集後記「%s」）は記事の欄が無いので、記事を取り出さず失敗にもしない。前の号の記事は返す',
+    async (note) => {
+      const review = COOPERPRESS_YEAR_IN_REVIEW.replace(
+        /🎄 This is the final issue of 2026[^<]*/,
+        note
+      );
+      expect(review).toContain(note);
+      installFetch(
+        feedXml([
+          {
+            title: 'The year in review',
+            link: 'https://javascriptweekly.com/issues/905',
+            daysAgo: 1,
+            html: review,
+          },
+          {
+            title: 'Issue 904',
+            link: 'https://javascriptweekly.com/issues/904',
+            daysAgo: 8,
+            html: COOPERPRESS_ISSUE,
+          },
+        ])
+      );
+
+      const { articles, errors } = await jsWeekly().fetch();
+
+      expect(errors).toEqual([]);
+      expect(articles.map((a) => a.title).sort()).toEqual(
+        [
+          'Lead Article One',
+          'Article Section Feature',
+          'Compact Feature Without Host Hint',
+          'Short Article One',
+          'Short Article Two',
+        ].sort()
+      );
+    }
+  );
+
+  it('振り返りの語が記事の紹介文（リンクのある表）にあるだけなら、記事0本の号は SourceFormatError のまま', async () => {
+    // 編集後記を消し、同じ文を紹介文の段落に移す。紹介文の語では振り返りの号とみなさない
+    const blurbOnly = COOPERPRESS_YEAR_IN_REVIEW.replace(
+      /<p>🎄 This is the final issue of 2026[^<]*<\/p>/,
+      '<p>Notes</p>'
+    ).replace(
+      '<p>Several threads ran throughout the year',
+      "<p>This is the final issue of 2026, so we're looking back at the year. Several threads ran throughout the year"
+    );
+    expect(blurbOnly).not.toContain('🎄');
+    expect(blurbOnly).toContain('final issue of 2026');
+    installFetch(
+      feedXml([
+        {
+          title: 'Issue 906',
+          link: 'https://javascriptweekly.com/issues/906',
+          daysAgo: 1,
+          html: blurbOnly,
+        },
+      ])
+    );
 
     const { articles, errors } = await jsWeekly().fetch();
 

@@ -162,8 +162,14 @@ export class CuratedNewsletterFetcher extends BaseFetcher {
         returned: 0,
       };
       allStats.push(stats);
-      // 協賛だけが残るなどで記事が0本なら、形の変化として扱う
-      if (result.items.length === 0) {
+      // 協賛だけが残るなどで記事が0本なら、形の変化として扱う。
+      // 年の振り返りの号は記事の欄を持たない号なので除く（記事は取り出さない）
+      if (result.items.length === 0 && result.yearInReview) {
+        logger.info(
+          { source: name, issue: issue.title },
+          '[CuratedNewsletter] 年の振り返りの号なので記事を取り出さない'
+        );
+      } else if (result.items.length === 0) {
         errors.push(
           new SourceFormatError(
             `${name}: 「${issue.title}」から記事を1本も取り出せなかった（号の HTML の形が変わった可能性）`
