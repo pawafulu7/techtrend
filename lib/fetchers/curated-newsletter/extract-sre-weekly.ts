@@ -26,5 +26,5 @@ export function extractSreWeeklyIssue(html: string): ExtractionResult {
     items.push({ title: anchor.text().replace(/\s+/g, ' ').trim(), href, section: '' });
   });
 
-  return { items, excluded };
+  return { items, excluded, yearInReview: false };
 }

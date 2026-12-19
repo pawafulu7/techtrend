@@ -11,6 +11,7 @@ import { CuratedNewsletterFetcher } from '@/lib/fetchers/curated-newsletter';
 import { SourceFormatError } from '@/lib/fetchers/errors';
 import { resolveRedirectLinks } from '@/lib/fetchers/curated-newsletter/resolve-links';
 import { filterArticleUrl } from '@/lib/fetchers/curated-newsletter/link-filter';
+import { extractCooperpressIssue } from '@/lib/fetchers/curated-newsletter/extract-cooperpress';
 import logger from '@/lib/logger';
 import type { Source } from '@/lib/prisma-exports';
 
@@ -285,6 +286,38 @@ describe('CuratedNewsletterFetcher: Cooperpress', () => {
     expect(errors.some((e) => e instanceof SourceFormatError)).toBe(true);
   });
 
+  it('年内最後の号の告知（final issue of 2026）だけで振り返りの文が無ければ、記事0本の号は SourceFormatError のまま', async () => {
+    // 記事の欄のある年内最後の号の形が変わったときに、失敗を見逃さないため
+    const finalOnly = COOPERPRESS_YEAR_IN_REVIEW.replace(
+      /🎄 This is the final issue of 2026[^<]*/,
+      "🎄 This is the final issue of 2026. We'll be back on January 7."
+    );
+    expect(finalOnly).toContain('final issue of 2026. We');
+    installFetch(feedXml([{ title: 'Issue 907', link: 'https://javascriptweekly.com/issues/907', daysAgo: 1, html: finalOnly }]));
+
+    const { articles, errors } = await jsWeekly().fetch();
+
+    expect(articles).toEqual([]);
+    expect(errors.some((e) => e instanceof SourceFormatError)).toBe(true);
+  });
+
+  it('振り返りの文の下に見出しの記事の形で並ぶ過去の人気記事は取り出さず、次の欄の見出しからは今までどおり取り出す', async () => {
+    // React Status #502 の形: 「🗓️ React's Top Links of 2026」の見出しと振り返りの文の下に、1年の人気記事が見出しの記事の形で並ぶ
+    const topLinks = COOPERPRESS_ISSUE.replace(
+      '<td>JavaScript Weekly</td>',
+      "<td>JavaScript Weekly</td></tr></table><table><tr><td><p>🗓️ Top Links of 2026</p></td></tr></table><table><tr><td><p>A quick look back at the most popular things we covered in 2026, based on unique reader clicks:</p></td>"
+    );
+    expect(topLinks).not.toBe(COOPERPRESS_ISSUE);
+    installFetch(feedXml([{ title: 'Issue 908', link: 'https://javascriptweekly.com/issues/908', daysAgo: 1, html: topLinks }]));
+
+    const { articles, errors } = await jsWeekly().fetch();
+
+    expect(errors).toEqual([]);
+    expect(articles.map((a) => a.title).sort()).toEqual(
+      ['Article Section Feature', 'Compact Feature Without Host Hint', 'Short Article One', 'Short Article Two'].sort()
+    );
+  });
+
   // 「Code Tools for Everyone」は道具の欄の名前（Code & Tools）の語を含むが、欄の見出しの実物と一致しないので特集の見出し
   it.each(['Big Framework Reaches 1.0', 'Code Tools for Everyone'])(
     '最初の欄が特集の見出し「%s」で始まっても、その下の記事を最初の欄の記事として取り出す',
@@ -396,6 +429,20 @@ describe('CuratedNewsletterFetcher: Cooperpress', () => {
     expect([...seen].sort()).toEqual(
       ['Lead Article One', 'Article Section Feature', 'Compact Feature Without Host Hint', 'Short Article One', 'Short Article Two'].sort()
     );
+  });
+});
+
+describe('extractCooperpressIssue: 年の振り返りの文', () => {
+  it.each([
+    ["🎄 This is the final issue of 2026, so we're looking back at what happened in the Node world each month this year.", true],
+    ["🎄 With 2026 coming to a close, this week's issue looks back at how the year shook out.", true],
+    ['A quick look back at the most popular things we covered in 2026, based on unique reader clicks:', true],
+    ["🎄 This is the final issue of 2026. We'll be back on January 7.", false],
+    ['Looking back at 1000 issues of JavaScript Weekly.', false],
+    ['We are looking back at the State of JS 2025 results.', false],
+  ])('リンクの無い表の「%s」を振り返りの文とみなすか: %s', (note, expected) => {
+    const result = extractCooperpressIssue(`<table><tr><td><p>${note}</p></td></tr></table>`, 'JavaScript Weekly');
+    expect(result.yearInReview).toBe(expected);
   });
 });
 

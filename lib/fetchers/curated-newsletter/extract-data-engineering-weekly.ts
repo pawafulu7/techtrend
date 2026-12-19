@@ -55,5 +55,5 @@ export function extractDataEngineeringWeeklyIssue(html: string): ExtractionResul
     heading = null;
   });
 
-  return { items, excluded };
+  return { items, excluded, yearInReview: false };
 }
