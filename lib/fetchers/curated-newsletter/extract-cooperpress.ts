@@ -47,7 +47,9 @@ const KNOWN_EXCLUDED_SECTION =
   /code|tools|releases|libraries|resources|classified|and finally|elsewhere/i;
 
 export function isKnownExcludedSection(section: string): boolean {
-  return KNOWN_EXCLUDED_SECTION.test(section);
+  return (
+    section === YEAR_IN_REVIEW_SECTION || KNOWN_EXCLUDED_SECTION.test(section)
+  );
 }
 
 /**
@@ -75,6 +77,27 @@ function normalizeSectionName(text: string): string {
 function isExactExcludedSection(text: string): boolean {
   return EXACT_EXCLUDED_SECTIONS.has(normalizeSectionName(text));
 }
+
+/**
+ * 年の振り返りを書いた文（リンクの無い表）。2026 年の年末号の実物:
+ * - Frontend Focus: 「this week's issue looks back at how the year shook out」
+ * - Node Weekly・Postgres Weekly: 「This is the final issue of 2026, so we're looking back at ...」
+ * - React Status: 「A quick look back at the most popular things we covered in 2026」（人気記事の欄の説明）
+ *
+ * 年末号は1年の記事を振り返る号で、Frontend Focus・Node Weekly・Postgres Weekly は記事を地の文の中の
+ * リンクで紹介し、記事の欄が無いので記事を1本も取り出せない。次の号が出るまで最新の2号に残り、
+ * 形の変化として扱うと収集のジョブが毎回失敗する（2026-12-16 から 12-19 の Scheduler - Scraping Twice Daily）。
+ * React Status は人気記事を見出しの記事の形で並べるので、除かないと過去の記事を号の日付で保存する。
+ *
+ * 「final issue of 2026」だけでは見ない（記事の欄のある年内最後の号の形が変わったときに、失敗を
+ * 見逃さないため）。振り返る文の後ろは year か「in / of 20xx」に限る（「Looking back at 1000 issues」
+ * のような号の記念の文で当てないため）
+ */
+const YEAR_IN_REVIEW_NOTE =
+  /\blook(?:s|ing)? back at\b[^.!?]{0,80}\b(?:year|(?:in|of) 20\d{2})\b/i;
+
+/** 年の振り返りの文の後ろの欄（次の欄の見出しまで）。過去の記事の再掲なので記事にしない */
+export const YEAR_IN_REVIEW_SECTION = 'year in review';
 
 export function isArticleSection(section: string): boolean {
   return section === LEAD_SECTION || ARTICLE_SECTION.test(section);
@@ -112,6 +135,7 @@ export function extractCooperpressIssue(
   const items: ExtractedItem[] = [];
   const excluded: Record<string, number> = {};
   let section = LEAD_SECTION;
+  let yearInReview = false;
 
   const leaves = $('table').filter(
     (_, table) => $(table).find('table').length === 0
@@ -122,6 +146,13 @@ export function extractCooperpressIssue(
 
     // 欄の見出し: リンクが無く短い表。誌名の見出しの下は、まだ最初の欄。特集の見出しは欄を変えない
     if ($table.find('a').length === 0) {
+      // 振り返りの文は記事の紹介文と違ってリンクを持たないので、ここで見る（紹介文の語で誤判定しないため）。
+      // 文の後ろは次の欄の見出しまで、振り返りの欄として記事にしない
+      if (YEAR_IN_REVIEW_NOTE.test(text)) {
+        yearInReview = true;
+        section = YEAR_IN_REVIEW_SECTION;
+        return;
+      }
       if (!text || text.length >= SECTION_HEADER_MAX_LENGTH) return;
       if (lettersOnly(text) === lettersOnly(newsletterName)) {
         section = LEAD_SECTION;
@@ -152,7 +183,7 @@ export function extractCooperpressIssue(
     }
   });
 
-  return { items, excluded };
+  return { items, excluded, yearInReview };
 }
 
 function findItems(

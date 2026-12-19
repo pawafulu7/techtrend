@@ -16,6 +16,11 @@ export interface ExtractionResult {
   items: ExtractedItem[];
   /** 除外した本数（理由ごと。欄で除いたものは `section:<欄の名前>`） */
   excluded: Record<string, number>;
+  /**
+   * 年の振り返りの号か（Cooperpress の年末号。extract-cooperpress.ts の YEAR_IN_REVIEW_NOTE）。
+   * 振り返りの欄の記事は過去の記事の再掲なので取り出さず、記事が0本でも形の変化として扱わない
+   */
+  yearInReview: boolean;
 }
 
 /** 除外の前の本数（記事として取り出せる形のものの数） */
