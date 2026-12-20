@@ -8,11 +8,19 @@ import { SUMMARY_VERSION } from '@/types/article';
 import { env } from '@/lib/config/env';
 import { getAppDependencies } from '@/lib/di/bootstrap';
 import { validateArticleContent } from '@/lib/summary/summary-orchestrator';
-import { recordSummaryFailure } from '@/lib/summary/pending-articles';
+import {
+  recordContentSkipReasons,
+  recordNoContentSkipReasons,
+  recordSummaryFailure,
+} from '@/lib/summary/pending-articles';
+import { SkipReason } from '@/lib/prisma-exports';
+import { createLogger } from '@/lib/logger';
 import { cacheInvalidator } from '@/lib/cache/cache-invalidator';
 import { calculateArticleQualityScore } from '../../lib/articles/quality-score';
 import { reportResults, rateLimitDelay } from './utils/regeneration-helpers';
 import { summarizeError } from '@/lib/utils/sanitize-error';
+
+const logger = createLogger('auto-regenerate-low-quality');
 
 interface AutoRegenerateOptions {
   threshold?: number;           // 品質スコア閾値（デフォルト: 70）
@@ -113,6 +121,9 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
     const results: RegenerationResult[] = [];
     let succeeded = 0;
     let failed = 0;
+    // 本文の判定で生成しなかった記事。最後に skipReason を付け、次の回の取得から外す
+    const noContentArticles: typeof articles = [];
+    const thinContentArticles: typeof articles = [];
 
     for (let i = 0; i < articles.length; i++) {
       const article = articles[i];
@@ -130,6 +141,11 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
       // 取得時に contentLength で除外しているので、ここに来るのは空白だけの本文など
       const validation = validateArticleContent(article);
       if (!validation.valid) {
+        if (validation.reasonCode === 'NO_CONTENT') {
+          noContentArticles.push(article);
+        } else {
+          thinContentArticles.push(article);
+        }
         failed++;
         results.push({
           articleId: article.id,
@@ -233,10 +249,11 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
         // 要約の無い記事は、定期実行の要約と同じ数え方で失敗を記録する（2 回目で諦め、上の取得で除く）。
         // 記録しないと、作れない記事が次の回も同じ枠を占める
         try {
-          await recordSummaryFailure(prisma, article.id, error);
+          await recordSummaryFailure(prisma, article, error);
         } catch (recordError) {
-          console.error(
-            `  ⚠️ 失敗の記録に失敗（続行）: ${summarizeError(recordError)}`
+          logger.warn(
+            { articleId: article.id, err: recordError },
+            'Failed to record summary failure; continuing'
           );
         }
 
@@ -250,6 +267,18 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
 
     if (!verbose) {
       console.log(); // 改行
+    }
+
+    // 要約の無い記事に、定期実行の要約と同じ skipReason を付ける（要約のある記事は書き換えない）
+    try {
+      await recordNoContentSkipReasons(prisma, noContentArticles);
+      await recordContentSkipReasons(
+        prisma,
+        thinContentArticles,
+        SkipReason.THIN_CONTENT
+      );
+    } catch (recordError) {
+      logger.warn({ err: recordError }, 'Failed to record skip reasons; continuing');
     }
 
     if (succeeded > 0) {

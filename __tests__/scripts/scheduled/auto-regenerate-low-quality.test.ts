@@ -40,6 +40,7 @@ jest.mock('@/lib/logger', () => ({
   __esModule: true,
   default: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
   logger: { info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() },
+  createLogger: () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }),
 }));
 
 import { prisma } from '@/lib/prisma';
@@ -63,6 +64,7 @@ function lowQualityArticle(content: string | null, id = 'art-1') {
     title: 'タイトル',
     url: 'https://example.com/a',
     content,
+    contentLength: content === null ? null : content.length,
     qualityScore: 40,
     summaryVersion: SUMMARY_VERSION.CURRENT - 1,
     tags: [],
@@ -81,6 +83,8 @@ const pendingWhere = (id: string) => ({
   id,
   skipReason: null,
   OR: [{ summary: null }, { summary: '' }],
+  // 本文が読んだときのままの記事だけを更新する
+  contentLength: longContent.length,
 });
 
 const serviceResult = {
@@ -266,6 +270,32 @@ describe('autoRegenerateLowQuality', () => {
     expect(mockPrisma.article.update).not.toHaveBeenCalled();
     expect(result).toMatchObject({ succeeded: 0, failed: 1 });
     expect(result.results[0].error).toContain('要約生成をスキップ');
+    // 定期実行の要約と同じ skipReason を付け、次の回の取得から外す
+    expect(mockPrisma.article.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'art-1',
+        OR: [{ summary: null }, { summary: '' }],
+        contentLength: 200,
+      },
+      data: { skipReason: SkipReason.CONTENT_FETCH_FAILED },
+    });
+  });
+
+  it('空白を除くと本文が短すぎる記事には THIN_CONTENT を付ける', async () => {
+    const content = `${'a'.repeat(50)}${' '.repeat(100)}`;
+    mockPrisma.article.findMany.mockResolvedValue([lowQualityArticle(content)]);
+
+    await autoRegenerateLowQuality({ limit: 1 });
+
+    expect(mockGenerateSummary).not.toHaveBeenCalled();
+    expect(mockPrisma.article.updateMany).toHaveBeenCalledWith({
+      where: {
+        id: 'art-1',
+        OR: [{ summary: null }, { summary: '' }],
+        contentLength: 150,
+      },
+      data: { skipReason: SkipReason.THIN_CONTENT },
+    });
   });
 
   it('要約サービスが例外を投げたら失敗として数え、記事を更新しない', async () => {

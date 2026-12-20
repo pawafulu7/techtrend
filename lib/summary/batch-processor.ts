@@ -98,7 +98,7 @@ export async function processArticleWithTimeout(
 
     // Record error in database
     try {
-      await recordSummaryFailure(prisma, article.id, error);
+      await recordSummaryFailure(prisma, article, error);
     } catch (dbError) {
       logger.warn(
         { articleId: article.id, err: dbError },
