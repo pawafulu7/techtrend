@@ -43,13 +43,15 @@ jest.mock('@/lib/logger', () => ({
 }));
 
 import { prisma } from '@/lib/prisma';
+import { SkipReason } from '@/lib/prisma-exports';
 import { resetEnvCache } from '@/lib/config/env';
+import { noSummaryFailureYetWhere } from '@/lib/summary/pending-articles';
 import { SUMMARY_VERSION } from '@/types/article';
 import { autoRegenerateLowQuality } from '@/scripts/scheduled/auto-regenerate-low-quality';
 
 // @/lib/prisma は jest.config の moduleNameMapper で共有の prismaMock に置き換わる
 const mockPrisma = prisma as unknown as {
-  article: { findMany: jest.Mock; update: jest.Mock };
+  article: { findMany: jest.Mock; update: jest.Mock; updateMany: jest.Mock };
   $disconnect: jest.Mock;
 };
 
@@ -67,6 +69,19 @@ function lowQualityArticle(content: string | null, id = 'art-1') {
     source: { name: 'Source' },
   };
 }
+
+// 本番で Gemini が本文を拒否した（promptFeedback.blockReason: PROHIBITED_CONTENT）ときの例外の形
+const blockedError = () =>
+  new Error(
+    'Failed to generate quality summary after 3 attempts: No candidates in response'
+  );
+
+/** 要約の無い記事の失敗を記録するときの条件（lib/summary/pending-articles.ts） */
+const pendingWhere = (id: string) => ({
+  id,
+  skipReason: null,
+  OR: [{ summary: null }, { summary: '' }],
+});
 
 const serviceResult = {
   summary: '一覧要約',
@@ -100,6 +115,7 @@ describe('autoRegenerateLowQuality', () => {
     mockRateLimitDelay.mockResolvedValue(undefined);
     mockOnArticleUpdated.mockResolvedValue(undefined);
     mockOnBulkImport.mockResolvedValue(undefined);
+    mockPrisma.article.updateMany.mockResolvedValue({ count: 1 });
     jest.spyOn(console, 'log').mockImplementation(() => {});
     jest.spyOn(console, 'error').mockImplementation(() => {});
     jest.spyOn(process.stdout, 'write').mockImplementation(() => true);
@@ -174,6 +190,69 @@ describe('autoRegenerateLowQuality', () => {
     );
     expect(result.totalProcessed).toBe(1);
     expect(mockGenerateSummary).toHaveBeenCalledTimes(1);
+  });
+
+  it('要約の処理が諦めた記事（skipReason あり）は取得しない', async () => {
+    mockPrisma.article.findMany.mockResolvedValue([]);
+
+    await autoRegenerateLowQuality({ limit: 10 });
+
+    expect(mockPrisma.article.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: expect.objectContaining({ skipReason: null }),
+      })
+    );
+  });
+
+  it('生成に失敗した記事は、要約の無い記事の1回目の失敗として記録する', async () => {
+    mockPrisma.article.findMany.mockResolvedValue([lowQualityArticle(longContent)]);
+    mockGenerateSummary.mockRejectedValue(blockedError());
+
+    const result = await autoRegenerateLowQuality({ limit: 1 });
+
+    expect(mockPrisma.article.updateMany).toHaveBeenCalledTimes(1);
+    expect(mockPrisma.article.updateMany).toHaveBeenCalledWith({
+      where: { ...pendingWhere('art-1'), AND: [noSummaryFailureYetWhere()] },
+      data: { summaryError: blockedError().message },
+    });
+    expect(result).toMatchObject({ succeeded: 0, failed: 1 });
+  });
+
+  it('失敗が既に記録された記事がまた失敗したら QUALITY_FAILED にして、次の回の取得から外す', async () => {
+    mockPrisma.article.findMany.mockResolvedValue([lowQualityArticle(longContent)]);
+    mockGenerateSummary.mockRejectedValue(blockedError());
+    // 1回目の失敗を記録する条件に合わない（失敗が既に記録されている）
+    mockPrisma.article.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await autoRegenerateLowQuality({ limit: 1 });
+
+    expect(mockPrisma.article.updateMany).toHaveBeenCalledTimes(2);
+    expect(mockPrisma.article.updateMany).toHaveBeenLastCalledWith({
+      where: pendingWhere('art-1'),
+      data: {
+        skipReason: SkipReason.QUALITY_FAILED,
+        summaryError: blockedError().message,
+      },
+    });
+  });
+
+  it('失敗の記録に失敗しても、残りの記事の再生成を続ける', async () => {
+    mockPrisma.article.findMany.mockResolvedValue([
+      lowQualityArticle(longContent, 'art-1'),
+      lowQualityArticle(longContent, 'art-2'),
+    ]);
+    mockGenerateSummary
+      .mockRejectedValueOnce(blockedError())
+      .mockResolvedValueOnce(serviceResult);
+    mockPrisma.article.updateMany.mockRejectedValueOnce(new Error('db down'));
+    mockCalculateArticleQualityScore.mockReturnValue(72);
+
+    const result = await autoRegenerateLowQuality({ limit: 2 });
+
+    expect(result).toMatchObject({ success: true, succeeded: 1, failed: 1 });
+    expect(mockPrisma.article.update).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: 'art-2' } })
+    );
   });
 
   it('本文が空白だけの記事は URL を本文にせず、生成しないで失敗として数える', async () => {

@@ -7,6 +7,7 @@
  */
 import { SkipReason } from '@/lib/prisma-exports';
 import type { Prisma, PrismaClient } from '@/lib/prisma-exports';
+import { classifyError, isRetryable } from '@/lib/fetchers/retry-handler';
 import logger from '@/lib/logger';
 import { isYouTubeVideoUrl } from '@/lib/utils/url/youtube';
 
@@ -84,6 +85,37 @@ export function noSummaryFailureYetWhere(): Prisma.ArticleWhereInput {
       { summaryError: { startsWith: CONTENT_FETCH_FAILURE_PREFIX } },
     ],
   };
+}
+
+/**
+ * 要約の生成に失敗した記事に、失敗を記録する。一時的な失敗の1回目は summaryError だけを書き、
+ * 2回目か一時的でない失敗では QUALITY_FAILED にして諦める（要約の対象から外す）。
+ * 要約の無い記事だけを更新する。要約のある記事は古い要約が使えるので、諦めの印を付けない
+ */
+export async function recordSummaryFailure(
+  prisma: Pick<PrismaClient, 'article'>,
+  articleId: string,
+  error: unknown
+): Promise<void> {
+  const errorMsg = error instanceof Error ? error.message : String(error);
+  const pendingWhere: Prisma.ArticleWhereInput = {
+    id: articleId,
+    skipReason: null,
+    OR: [{ summary: null }, { summary: '' }],
+  };
+
+  if (isRetryable(classifyError(error))) {
+    const { count } = await prisma.article.updateMany({
+      where: { ...pendingWhere, AND: [noSummaryFailureYetWhere()] },
+      data: { summaryError: errorMsg },
+    });
+    if (count > 0) return;
+  }
+
+  await prisma.article.updateMany({
+    where: pendingWhere,
+    data: { skipReason: SkipReason.QUALITY_FAILED, summaryError: errorMsg },
+  });
 }
 
 /**

@@ -8,6 +8,7 @@ import { SUMMARY_VERSION } from '@/types/article';
 import { env } from '@/lib/config/env';
 import { getAppDependencies } from '@/lib/di/bootstrap';
 import { validateArticleContent } from '@/lib/summary/summary-orchestrator';
+import { recordSummaryFailure } from '@/lib/summary/pending-articles';
 import { cacheInvalidator } from '@/lib/cache/cache-invalidator';
 import { calculateArticleQualityScore } from '../../lib/articles/quality-score';
 import { reportResults, rateLimitDelay } from './utils/regeneration-helpers';
@@ -229,6 +230,16 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
           console.error(`  ❌ エラー: ${summarizeError(error)}`);
         }
 
+        // 要約の無い記事は、定期実行の要約と同じ数え方で失敗を記録する（2 回目で諦め、上の取得で除く）。
+        // 記録しないと、作れない記事が次の回も同じ枠を占める
+        try {
+          await recordSummaryFailure(prisma, article.id, error);
+        } catch (recordError) {
+          console.error(
+            `  ⚠️ 失敗の記録に失敗（続行）: ${summarizeError(recordError)}`
+          );
+        }
+
         // Rate limitエラーの場合は長めに待機
         if (isRateLimitedError(error)) {
           console.log('\nRate limit検出。60秒待機...');
@@ -301,6 +312,10 @@ async function getLowQualityArticles(
       // （開発 DB では下位 20 件がすべて 100 字未満だった）。
       // contentLength は CHAR_LENGTH(content) を保つ DB トリガーの列
       contentLength: { gte: Math.max(env.MIN_CONTENT_LENGTH, 1) },
+      // 要約の処理が諦めた記事（skipReason あり）は作り直さない。要約が無いので記事スコアが最も低く、
+      // 除かないと毎回の枠を占める。本文が Gemini に拒否される記事（PROHIBITED_CONTENT）は
+      // 何度やっても失敗するので、枠がすべて失敗で埋まり、1 件も再生成できない回が続いた
+      skipReason: null,
       AND: [
         // 品質スコアが閾値未満（デフォルト0も含む）
         {
