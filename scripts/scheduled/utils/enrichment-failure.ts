@@ -219,7 +219,7 @@ interface ReportEnrichmentFailureParams {
  *
  * 書くのは、残る本文が要約に足りない（取得失敗・本文不足の印が付く）記事だけ。要約の対象になる記事に
  * 書くと、要約の一時的な失敗の1回目が2回目と扱われ、再試行されずに QUALITY_FAILED になる
- * （summary-orchestrator.ts は summaryError が NULL かで1回目を見分ける）。
+ * （lib/summary/pending-articles.ts の recordSummaryFailure は summaryError が NULL かで1回目を見分ける）。
  * 読んだ後に別の処理が本文を書いていたら書かない（本文の長さと更新時刻で比べる。summary-reset.ts の
  * contentStateWhere。同じ長さの本文への差し替えも拾う）。
  * DB の失敗は収集を止めないよう、ログに出して握りつぶす。
