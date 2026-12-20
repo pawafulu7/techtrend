@@ -4,17 +4,16 @@
  * Handles parallel processing with timeout, rate limiting, and error tracking.
  */
 
-import { PrismaClient, Prisma, SkipReason } from '@/lib/prisma-exports';
+import { PrismaClient, Prisma } from '@/lib/prisma-exports';
 import pLimit from 'p-limit';
 import { cacheInvalidator } from '@/lib/cache/cache-invalidator';
-import { classifyError, isRetryable } from '@/lib/fetchers/retry-handler';
 import { logger } from '@/lib/logger';
 import { SUMMARY_VERSION } from '@/types/article';
 import type { ArticleWithSource } from '@/types/models';
 import type { SummaryGenerationOptions, SummaryAndTags } from './types';
 import { env } from '@/lib/config/env';
 import { resolveTags } from '@/lib/tags/tag-service';
-import { noSummaryFailureYetWhere, pendingSummaryWhere } from './pending-articles';
+import { pendingSummaryWhere, recordSummaryFailure } from './pending-articles';
 
 /**
  * Concurrency limit for parallel summary generation.
@@ -99,39 +98,7 @@ export async function processArticleWithTimeout(
 
     // Record error in database
     try {
-      const isTransientError = isRetryable(classifyError(error));
-      const errorMsg = error instanceof Error ? error.message : String(error);
-      const pendingWhere: Prisma.ArticleWhereInput = {
-        id: article.id,
-        skipReason: null,
-        OR: [{ summary: null }, { summary: '' }],
-      };
-
-      if (isTransientError) {
-        const { count } = await prisma.article.updateMany({
-          where: { ...pendingWhere, AND: [noSummaryFailureYetWhere()] },
-          data: { summaryError: errorMsg },
-        });
-
-        if (count === 0) {
-          await prisma.article.updateMany({
-            where: pendingWhere,
-            data: {
-              skipReason: SkipReason.QUALITY_FAILED,
-              summaryError: errorMsg,
-            },
-          });
-        }
-      } else {
-        // Content/quality issue - skip immediately, no retry
-        await prisma.article.updateMany({
-          where: pendingWhere,
-          data: {
-            skipReason: SkipReason.QUALITY_FAILED,
-            summaryError: errorMsg,
-          },
-        });
-      }
+      await recordSummaryFailure(prisma, article, error);
     } catch (dbError) {
       logger.warn(
         { articleId: article.id, err: dbError },

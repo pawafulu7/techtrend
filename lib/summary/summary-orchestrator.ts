@@ -6,7 +6,6 @@
 
 import { PrismaClient, Prisma, SkipReason } from '@/lib/prisma-exports';
 import { cacheInvalidator } from '@/lib/cache/cache-invalidator';
-import { classifyError, isRetryable } from '@/lib/fetchers/retry-handler';
 import { logger } from '@/lib/logger';
 import { SUMMARY_VERSION } from '@/types/article';
 import type { ArticleWithSource } from '@/types/models';
@@ -18,10 +17,10 @@ import type {
 import { updateArticleTags } from './batch-processor';
 import {
   PENDING_SUMMARY_ORDER_BY,
-  noSummaryFailureYetWhere,
   pendingSummaryWhere,
   recordContentSkipReasons,
   recordNoContentSkipReasons,
+  recordSummaryFailure,
 } from './pending-articles';
 import { env } from '@/lib/config/env';
 
@@ -464,40 +463,7 @@ export async function generateMissingSummaries(
         );
         // Record error in database
         try {
-          const errorMsg =
-            error instanceof Error ? error.message : String(error);
-          const isTransientError = isRetryable(classifyError(error));
-          const pendingWhere: Prisma.ArticleWhereInput = {
-            id: article.id,
-            skipReason: null,
-            OR: [{ summary: null }, { summary: '' }],
-          };
-
-          if (isTransientError) {
-            const { count } = await prisma.article.updateMany({
-              where: { ...pendingWhere, AND: [noSummaryFailureYetWhere()] },
-              data: { summaryError: errorMsg },
-            });
-
-            if (count === 0) {
-              await prisma.article.updateMany({
-                where: pendingWhere,
-                data: {
-                  skipReason: SkipReason.QUALITY_FAILED,
-                  summaryError: errorMsg,
-                },
-              });
-            }
-          } else {
-            // Non-transient error or second transient failure - give up
-            await prisma.article.updateMany({
-              where: pendingWhere,
-              data: {
-                skipReason: SkipReason.QUALITY_FAILED,
-                summaryError: errorMsg,
-              },
-            });
-          }
+          await recordSummaryFailure(prisma, article, error);
         } catch (dbError) {
           logger.warn(
             { articleId: article.id, err: dbError },

@@ -11,6 +11,7 @@ import {
   pendingSummaryWhere,
   recordContentSkipReasons,
   recordNoContentSkipReasons,
+  recordSummaryFailure,
 } from '@/lib/summary/pending-articles';
 import {
   checkNewArticles,
@@ -190,6 +191,67 @@ describe('noSummaryFailureYetWhere', () => {
   });
 });
 
+describe('recordSummaryFailure', () => {
+  const article = { id: 'a1', contentLength: 500 };
+  const pendingWhere = {
+    id: 'a1',
+    skipReason: null,
+    OR: [{ summary: null }, { summary: '' }],
+    // 生成の間に本文が書き換わった（回復した）記事は更新しない
+    contentLength: 500,
+  };
+
+  it('一時的な失敗の1回目は summaryError だけを書く', async () => {
+    const prisma = createPrismaMock();
+
+    await recordSummaryFailure(prisma as never, article, new Error('network error'));
+
+    expect(prisma.article.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.article.updateMany).toHaveBeenCalledWith({
+      where: { ...pendingWhere, AND: [noSummaryFailureYetWhere()] },
+      data: { summaryError: 'network error' },
+    });
+  });
+
+  it('一時的な失敗の2回目は QUALITY_FAILED にする', async () => {
+    const prisma = createPrismaMock();
+    prisma.article.updateMany.mockResolvedValueOnce({ count: 0 });
+
+    await recordSummaryFailure(prisma as never, article, new Error('network error'));
+
+    expect(prisma.article.updateMany).toHaveBeenCalledTimes(2);
+    expect(prisma.article.updateMany).toHaveBeenLastCalledWith({
+      where: pendingWhere,
+      data: { skipReason: SkipReason.QUALITY_FAILED, summaryError: 'network error' },
+    });
+  });
+
+  it('一時的でない失敗（4xx）は1回目で QUALITY_FAILED にする', async () => {
+    const prisma = createPrismaMock();
+
+    await recordSummaryFailure(prisma as never, article, new Error('HTTP 400 Bad Request'));
+
+    expect(prisma.article.updateMany).toHaveBeenCalledTimes(1);
+    expect(prisma.article.updateMany).toHaveBeenCalledWith({
+      where: pendingWhere,
+      data: {
+        skipReason: SkipReason.QUALITY_FAILED,
+        summaryError: 'HTTP 400 Bad Request',
+      },
+    });
+  });
+
+  it('Error 以外が投げられたら文字列にして記録する', async () => {
+    const prisma = createPrismaMock();
+
+    await recordSummaryFailure(prisma as never, article, 'plain failure');
+
+    expect(prisma.article.updateMany).toHaveBeenCalledWith(
+      expect.objectContaining({ data: { summaryError: 'plain failure' } })
+    );
+  });
+});
+
 describe('要約の対象を選ぶ3つの経路', () => {
   beforeEach(() => {
     jest.useFakeTimers({ now: NOW, doNotFake: ['nextTick', 'setImmediate'] });
@@ -334,6 +396,7 @@ describe('要約の一時的な失敗の数え方', () => {
       id: 'recovered',
       title: 'Recovered',
       url: 'https://example.com/recovered',
+      contentLength: 500,
       source: { id: 's1', name: 'Test' },
     };
 
@@ -351,6 +414,7 @@ describe('要約の一時的な失敗の数え方', () => {
         id: 'recovered',
         skipReason: null,
         OR: [{ summary: null }, { summary: '' }],
+        contentLength: 500,
         AND: [noSummaryFailureYetWhere()],
       },
       data: { summaryError: 'network error' },
@@ -365,6 +429,7 @@ describe('要約の一時的な失敗の数え方', () => {
       id: 'failed-once',
       title: 'Failed once',
       url: 'https://example.com/failed-once',
+      contentLength: 500,
       source: { id: 's1', name: 'Test' },
     };
 
@@ -382,6 +447,7 @@ describe('要約の一時的な失敗の数え方', () => {
         id: 'failed-once',
         skipReason: null,
         OR: [{ summary: null }, { summary: '' }],
+        contentLength: 500,
       },
       data: { skipReason: SkipReason.QUALITY_FAILED, summaryError: 'network error' },
     });
@@ -411,6 +477,7 @@ describe('要約の一時的な失敗の数え方', () => {
           id: 'missing-recovered',
           skipReason: null,
           OR: [{ summary: null }, { summary: '' }],
+          contentLength: 500,
           AND: [noSummaryFailureYetWhere()],
         },
         data: { summaryError: 'network error' },
@@ -428,6 +495,7 @@ describe('要約の一時的な失敗の数え方', () => {
           id: 'missing-recovered',
           skipReason: null,
           OR: [{ summary: null }, { summary: '' }],
+          contentLength: 500,
         },
         data: { skipReason: SkipReason.QUALITY_FAILED, summaryError: 'network error' },
       });

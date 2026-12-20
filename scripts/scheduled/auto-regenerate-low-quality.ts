@@ -8,10 +8,19 @@ import { SUMMARY_VERSION } from '@/types/article';
 import { env } from '@/lib/config/env';
 import { getAppDependencies } from '@/lib/di/bootstrap';
 import { validateArticleContent } from '@/lib/summary/summary-orchestrator';
+import {
+  recordContentSkipReasons,
+  recordNoContentSkipReasons,
+  recordSummaryFailure,
+} from '@/lib/summary/pending-articles';
+import { SkipReason } from '@/lib/prisma-exports';
+import { createLogger } from '@/lib/logger';
 import { cacheInvalidator } from '@/lib/cache/cache-invalidator';
 import { calculateArticleQualityScore } from '../../lib/articles/quality-score';
 import { reportResults, rateLimitDelay } from './utils/regeneration-helpers';
 import { summarizeError } from '@/lib/utils/sanitize-error';
+
+const logger = createLogger('auto-regenerate-low-quality');
 
 interface AutoRegenerateOptions {
   threshold?: number;           // 品質スコア閾値（デフォルト: 70）
@@ -41,6 +50,45 @@ interface RegenerationResult {
 function isRateLimitedError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
   return /HTTP 429|RESOURCE_EXHAUSTED|Circuit breaker is open/.test(error.message);
+}
+
+/**
+ * 記事のせいではない失敗か。割り当ての枯渇・遮断（isRateLimitedError）と、AI の呼び出しの設定の不備
+ * （キー・権限・モデル。アダプタが「Fatal error during summarization: HTTP 401」の形で包む）。
+ * 記事に記録すると、障害が直った後も、本文に問題の無い記事が作り直しの対象から外れたままになる
+ */
+function isServiceSideFailure(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  return (
+    isRateLimitedError(error) ||
+    /Fatal error during summarization: HTTP (401|403|404)\b/.test(error.message)
+  );
+}
+
+function hasSummary(article: { summary: string | null }): boolean {
+  return Boolean(article.summary);
+}
+
+/**
+ * 要約のある記事の作り直しの失敗を summaryError に記録する（管理画面の作り直しの API と同じ扱い）。
+ * 古い要約は残すので諦めの印（skipReason）は付けず、取得の条件（要約あり かつ summaryError あり）で
+ * 次の回から外す。作り直しに成功すると summaryError は消える。
+ * 生成の間に本文が書き換わっていたら書かない（recordSummaryFailure と同じ守り）
+ */
+async function recordRegenerationFailure(
+  article: { id: string; contentLength: number | null },
+  error: unknown
+): Promise<void> {
+  await prisma.article.updateMany({
+    where: {
+      id: article.id,
+      contentLength: article.contentLength,
+      NOT: [{ summary: null }, { summary: '' }],
+    },
+    data: {
+      summaryError: error instanceof Error ? error.message : String(error),
+    },
+  });
 }
 
 async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
@@ -112,6 +160,9 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
     const results: RegenerationResult[] = [];
     let succeeded = 0;
     let failed = 0;
+    // 本文の判定で生成しなかった記事。最後に skipReason を付け、次の回の取得から外す
+    const noContentArticles: typeof articles = [];
+    const thinContentArticles: typeof articles = [];
 
     for (let i = 0; i < articles.length; i++) {
       const article = articles[i];
@@ -129,6 +180,11 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
       // 取得時に contentLength で除外しているので、ここに来るのは空白だけの本文など
       const validation = validateArticleContent(article);
       if (!validation.valid) {
+        if (validation.reasonCode === 'NO_CONTENT') {
+          noContentArticles.push(article);
+        } else {
+          thinContentArticles.push(article);
+        }
         failed++;
         results.push({
           articleId: article.id,
@@ -229,6 +285,24 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
           console.error(`  ❌ エラー: ${summarizeError(error)}`);
         }
 
+        // 失敗を記録し、作れない記事が次の回も同じ枠を占めないようにする（取得の条件で除く）。
+        // 要約の無い記事は定期実行の要約と同じ数え方（2 回目で諦める）、要約のある記事は summaryError だけ。
+        // 記事のせいではない失敗は記録しない
+        if (!isServiceSideFailure(error)) {
+          try {
+            if (hasSummary(article)) {
+              await recordRegenerationFailure(article, error);
+            } else {
+              await recordSummaryFailure(prisma, article, error);
+            }
+          } catch (recordError) {
+            logger.warn(
+              { articleId: article.id, err: recordError },
+              'Failed to record summary failure; continuing'
+            );
+          }
+        }
+
         // Rate limitエラーの場合は長めに待機
         if (isRateLimitedError(error)) {
           console.log('\nRate limit検出。60秒待機...');
@@ -239,6 +313,18 @@ async function autoRegenerateLowQuality(options: AutoRegenerateOptions = {}) {
 
     if (!verbose) {
       console.log(); // 改行
+    }
+
+    // 要約の無い記事に、定期実行の要約と同じ skipReason を付ける（要約のある記事は書き換えない）。
+    // 2 つは独立しているので、片方が失敗してももう片方は書く
+    const skipReasonWrites = await Promise.allSettled([
+      recordNoContentSkipReasons(prisma, noContentArticles),
+      recordContentSkipReasons(prisma, thinContentArticles, SkipReason.THIN_CONTENT),
+    ]);
+    for (const write of skipReasonWrites) {
+      if (write.status === 'rejected') {
+        logger.warn({ err: write.reason }, 'Failed to record skip reasons; continuing');
+      }
     }
 
     if (succeeded > 0) {
@@ -301,7 +387,16 @@ async function getLowQualityArticles(
       // （開発 DB では下位 20 件がすべて 100 字未満だった）。
       // contentLength は CHAR_LENGTH(content) を保つ DB トリガーの列
       contentLength: { gte: Math.max(env.MIN_CONTENT_LENGTH, 1) },
+      // 要約の処理が諦めた記事（skipReason あり）は作り直さない。要約が無いので記事スコアが最も低く、
+      // 除かないと毎回の枠を占める。本文が Gemini に拒否される記事（PROHIBITED_CONTENT）は
+      // 何度やっても失敗するので、枠がすべて失敗で埋まり、1 件も再生成できない回が続いた
+      skipReason: null,
       AND: [
+        // 作り直しに失敗した、要約のある記事は外す（recordRegenerationFailure が summaryError を書く）。
+        // 要約の無い記事は summaryError があっても残す（2 回目の失敗で skipReason が付き、上の条件で外れる）
+        {
+          OR: [{ summary: null }, { summary: '' }, { summaryError: null }],
+        },
         // 品質スコアが閾値未満（デフォルト0も含む）
         {
           qualityScore: {

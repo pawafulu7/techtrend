@@ -1,7 +1,7 @@
 /**
  * 一時的な障害で要約を諦めた記事を、要約の対象に戻して作り直す。
  *
- * 要約は一時的な失敗が2回続くと QUALITY_FAILED にして諦める（lib/summary/batch-processor.ts）。障害が続いた
+ * 要約は一時的な失敗が2回続くと QUALITY_FAILED にして諦める（lib/summary/pending-articles.ts の recordSummaryFailure）。障害が続いた
  * 時期（DB のトランザクションの失敗、AI の遮断・503、API キーの期限切れ、提供を終えたモデル）の記事は、本文に
  * 問題が無いのに諦められたまま残る。取り込みから日が経っているので、期間で切る定期の要約にも拾われない。
  * ここでは記事を ID で指定して作り直す。
