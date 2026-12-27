@@ -30,6 +30,7 @@ COPY --chown=pwuser:pwuser package*.json ./
 
 # Copy prisma schema first (needed for npm ci postinstall)
 COPY --chown=pwuser:pwuser prisma ./prisma
+COPY --chown=pwuser:pwuser vendor ./vendor
 
 # Install dependencies (prisma generate runs automatically in postinstall)
 RUN npm ci --no-audit --no-fund

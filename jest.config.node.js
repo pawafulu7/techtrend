@@ -126,6 +126,9 @@ const esmAllowList = [
   'domutils',
   'domhandler',
   'dom-serializer',
+  // vendor/domutils-compat が読む domutils 4 と、cheerio の下の css-what 8（どちらも ESM のみ）
+  'domutils-v4',
+  'css-what',
   // @faker-js/faker@10 系は ESM のみ配信のため Jest の変換対象に含める
   '@faker-js/faker',
   // commander@15 系は ESM のみ配信のため Jest の変換対象に含める

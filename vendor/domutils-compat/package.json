@@ -1,0 +1,16 @@
+{
+  "name": "domutils",
+  "version": "4.1.2",
+  "description": "cheerio 1.2.0 を修正済みの domutils 4 で動かすための中継（README.md）",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "default": "./index.js"
+    }
+  },
+  "dependencies": {
+    "domutils-v4": "npm:domutils@4.1.2"
+  }
+}
