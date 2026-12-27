@@ -161,7 +161,7 @@
     "@vercel/otel": "^2.3.0",
     "ai": "^7.0.184",
     "async-mutex": "^0.5.0",
-    "axios": "^1.21.1",
+    "axios": "^1.22.0",
     "bcryptjs": "^3.0.3",
     "better-auth": "^1.7.29",
     "cheerio": "^1.2.0",
@@ -169,13 +169,13 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "commander": "^15.1.0",
-    "critters": "^0.0.23",
     "d3-force": "^3.0.1",
     "d3-hierarchy": "^3.1.3",
     "d3-interpolate": "^3.0.2",
     "d3-scale": "^4.0.3",
     "dataloader": "^2.2.3",
     "date-fns": "^4.4.0",
+    "domutils": "file:vendor/domutils-compat",
     "idb": "^8.0.4",
     "ioredis": "^6.1.0",
     "jsdom": "^31.0.1",
@@ -249,13 +249,21 @@
     "web-streams-polyfill": "^4.5.1"
   },
   "overrides": {
+    "cheerio": {
+      "css-what": "8.1.0",
+      "domutils": "4.1.2",
+      "parse5": "8.1.1"
+    },
+    "jest-environment-jsdom": {
+      "parse5": "8.1.1"
+    },
     "js-yaml": "4.3.2",
     "glob": "14.0.6",
     "test-exclude": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.10"
     },
     "@typescript-eslint/typescript-estree": {
-      "minimatch": "11.0.9"
+      "minimatch": "11.0.10"
     },
     "@prisma/config": {
       "deepmerge-ts": "8.0.2",
@@ -266,7 +274,7 @@
     },
     "uuid": "$uuid",
     "ws": "8.23.1",
-    "mysql2": "3.24.6",
+    "mysql2": "3.25.0",
     "postcss-selector-parser": "7.2.1",
     "fast-uri": "3.1.9",
     "@vercel/cli-config": {

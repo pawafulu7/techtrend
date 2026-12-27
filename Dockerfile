@@ -12,6 +12,7 @@ FROM base AS deps
 COPY package*.json ./
 # Copy prisma schema for postinstall script
 COPY prisma ./prisma
+COPY vendor ./vendor
 # Install dependencies with cache mount for faster rebuilds
 RUN --mount=type=cache,target=/root/.npm \
     npm ci --omit=dev --ignore-scripts
@@ -20,6 +21,7 @@ RUN --mount=type=cache,target=/root/.npm \
 FROM base AS dev-deps
 COPY package*.json ./
 COPY prisma ./prisma
+COPY vendor ./vendor
 RUN --mount=type=cache,target=/root/.npm \
     npm ci
 
@@ -65,6 +67,7 @@ COPY --from=builder /app/public ./public
 COPY --from=builder /app/prisma ./prisma
 # Copy necessary files
 COPY package*.json ./
+COPY vendor ./vendor
 COPY next.config.ts ./
 COPY tsconfig.json ./
 # Copy generated Prisma client (v7: output goes to prisma/generated/)

@@ -34,7 +34,6 @@ const nextConfig: NextConfig = {
   // 本文を読まない。読むようにするなら外す）。本文は route handler にだけ届き、上限は
   // Vercel Functions の 4.5MB
   experimental: {
-    optimizeCss: process.env.NODE_ENV !== 'development',
     optimizePackageImports: [
       '@radix-ui',
       'lucide-react',
