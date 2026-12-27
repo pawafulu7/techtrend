@@ -120,15 +120,21 @@ export async function saveChangelogVersions(
 
     const current = savedByVersion.get(version);
     if (!current) {
-      await db.changelogVersion.create({
-        data: {
-          projectId,
-          version,
-          sortOrder,
-          entries: { createMany: { data: entries } },
-        },
-      });
-      result.created++;
+      try {
+        await db.changelogVersion.create({
+          data: {
+            projectId,
+            version,
+            sortOrder,
+            entries: { createMany: { data: entries } },
+          },
+        });
+        result.created++;
+      } catch (error) {
+        // 重なって走った別の実行が、読んだ後に同じ版を保存した。残りの版は続ける（違いは次の実行で直る）
+        if ((error as { code?: unknown } | null)?.code !== 'P2002') throw error;
+        result.unchanged++;
+      }
       continue;
     }
 

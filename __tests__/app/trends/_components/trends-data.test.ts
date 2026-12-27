@@ -70,22 +70,17 @@ describe('trends-data: 無効化したソースの記事を数えない（issue 
   });
 
   it('fetchAnalysisData: 上位タグとその時系列', async () => {
-    prismaMock.$queryRaw.mockResolvedValueOnce([
-      { name: 'React', total_count: BigInt(3) },
-    ]);
-
     const calledAt = Date.now();
     await fetchAnalysisData(30);
     const calledBetween = [calledAt, Date.now()] as const;
 
-    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2);
-    for (const call of prismaMock.$queryRaw.mock.calls) {
-      expectAnalysisPeriodSql(call, { days: 30, calledBetween });
-    }
+    // 上位タグと日ごとの件数を 1 本で取る
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    const [call] = prismaMock.$queryRaw.mock.calls;
+    expectAnalysisPeriodSql(call, { days: 30, calledBetween });
     // 日別のまとめは日本時間の暦日（0 で埋める日付と同じ区切り）
-    const [, timeline] = prismaMock.$queryRaw.mock.calls;
-    expect((timeline[0] as readonly string[]).join('')).toContain(
-      `TO_CHAR(a."publishedAt" AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD')`
+    expect((call[0] as readonly string[]).join('')).toContain(
+      `(a."publishedAt" AT TIME ZONE 'Asia/Tokyo')::date`
     );
   });
 

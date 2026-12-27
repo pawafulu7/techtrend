@@ -60,9 +60,9 @@ describe('DiffMainContent: 関連記事', () => {
     );
   });
 
-  it('題名の無い応答（以前のキャッシュ）でも、トピックは出す', () => {
-    const { articles: _articles, ...cached } = data;
-    renderContent(cached);
+  it('題名を引けなかった応答でも、トピックは出す', () => {
+    const { articles: _articles, ...withoutTitles } = data;
+    renderContent(withoutTitles);
 
     expect(screen.getByText('RAG')).toBeInTheDocument();
     expect(screen.queryByTestId('topic-related-toggle')).not.toBeInTheDocument();

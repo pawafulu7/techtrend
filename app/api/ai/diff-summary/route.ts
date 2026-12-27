@@ -34,6 +34,21 @@ const getCache = () => {
 };
 
 /**
+ * 分析に関連記事の題名を付ける。題名はキャッシュに入れず要求ごとに引く（記事の非表示やソースの無効化が
+ * すぐ効くように）。引けなくても分析は返す
+ */
+async function withRelatedArticles<
+  T extends { data: Array<{ changes: DiffChange[] }> },
+>(summary: T) {
+  return {
+    ...summary,
+    articles: await fetchRelatedArticles(
+      summary.data.flatMap(({ changes }) => changes)
+    ),
+  };
+}
+
+/**
  * GET /api/ai/diff-summary
  *
  * Query Parameters:
@@ -86,9 +101,11 @@ async function getDiffSummaryHandler(request: NextRequest) {
 
     // Try cache
     try {
-      const cached = await cacheInstance.get<object>(cacheKey);
+      const cached = await cacheInstance.get<{
+        data: Array<{ changes: DiffChange[] }>;
+      }>(cacheKey);
       if (cached) {
-        return NextResponse.json(cached, {
+        return NextResponse.json(await withRelatedArticles(cached), {
           headers: {
             'X-Cache': 'HIT',
             ...publicCacheHeaders({ cacheControl: 'public, max-age=300' }),
@@ -165,9 +182,6 @@ async function getDiffSummaryHandler(request: NextRequest) {
         promptVersion: s.promptVersion,
         generatedAt: s.generatedAt.toISOString(),
       })),
-      articles: await fetchRelatedArticles(
-        summaries.flatMap((s) => s.changes as DiffChange[])
-      ),
       meta: {
         totalCategories: Object.keys(SOURCE_CATEGORIES).length,
         summarizedCategories: summaries.length,
@@ -185,7 +199,7 @@ async function getDiffSummaryHandler(request: NextRequest) {
       }
     }
 
-    return NextResponse.json(response, {
+    return NextResponse.json(await withRelatedArticles(response), {
       headers: {
         'X-Cache': 'MISS',
         ...publicCacheHeaders({

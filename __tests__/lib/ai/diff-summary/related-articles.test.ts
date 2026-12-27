@@ -38,4 +38,10 @@ describe('fetchRelatedArticles', () => {
     await expect(fetchRelatedArticles([change([]), withoutIds])).resolves.toEqual({});
     expect(findMany).not.toHaveBeenCalled();
   });
+
+  it('題名を引けなければ、例外にせず undefined を返す', async () => {
+    findMany.mockRejectedValue(new Error('connection reset'));
+
+    await expect(fetchRelatedArticles([change(['a'])])).resolves.toBeUndefined();
+  });
 });

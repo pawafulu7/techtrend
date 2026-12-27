@@ -24,7 +24,7 @@ import {
   SOURCE_CATEGORIES,
   SourceCategoryId,
 } from '@/lib/sources/source-categories';
-import { summarizeError } from '@/lib/utils/sanitize-error';
+import { runToExit } from './utils/run-to-exit';
 
 interface ParsedArgs {
   week: string;
@@ -169,18 +169,9 @@ async function main() {
     }
 
     console.log(`\nCompleted at: ${new Date().toISOString()}`);
-  } catch (error) {
-    console.error('Fatal error:', summarizeError(error, { stack: true }));
-    process.exit(1);
   } finally {
     await prisma.$disconnect();
   }
 }
 
-main()
-  // DB の接続が残ると、アイドルの接続が切れるまで（約 60 秒）プロセスが終わらないので、明示的に抜ける
-  .then(() => process.exit(process.exitCode ?? 0))
-  .catch((error) => {
-    console.error('Fatal error:', summarizeError(error, { stack: true }));
-    process.exit(1);
-  });
+void runToExit(main);

@@ -25,7 +25,7 @@ import {
   contentFetchRetryWhere,
   recoveredWithoutSummaryWhere,
   retryContentFetch,
-  siteOf,
+  siteResolver,
   type ContentFetchRetryOutcome,
 } from './utils/content-fetch-retry';
 import { resolveEnrichSleepMs } from './utils/enrich-sleep';
@@ -215,7 +215,7 @@ async function main(): Promise<number> {
     articles,
     {
       concurrency: FETCH_CONCURRENCY,
-      keyOf: siteOf,
+      keyOf: siteResolver(articles),
       canStart: () => {
         reachedDeadline ||= Date.now() >= deadline;
         // 処理中の分も数えて、limit を超えて始めない

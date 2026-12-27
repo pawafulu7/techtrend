@@ -108,6 +108,32 @@ describe('saveChangelogVersions', () => {
     ]);
   });
 
+  it('重なって走った別の実行が先に同じ版を作っていたら、残りの版を続けて保存する', async () => {
+    const db = createDb();
+    db.changelogVersion.create.mockRejectedValueOnce(
+      Object.assign(new Error('Unique constraint failed'), { code: 'P2002' })
+    );
+
+    const result = await saveChangelogVersions(
+      db as never,
+      'p1',
+      [parsed('2.1.0', 210, ['a']), parsed('2.0.0', 200, ['b'])],
+      [],
+      translationsOf('a', 'b')
+    );
+
+    expect(result).toEqual({ created: 1, updated: 0, unchanged: 1 });
+  });
+
+  it('それ以外の書き込みの失敗は、そのまま投げる', async () => {
+    const db = createDb();
+    db.changelogVersion.create.mockRejectedValueOnce(new Error('connection reset'));
+
+    await expect(
+      saveChangelogVersions(db as never, 'p1', [parsed('2.0.0', 200, ['a'])], [], new Map())
+    ).rejects.toThrow('connection reset');
+  });
+
   it('変更履歴から消えた版は残し、同じ版の見出しが 2 つあれば後の方を使う', async () => {
     const db = createDb();
 

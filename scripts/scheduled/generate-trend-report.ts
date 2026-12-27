@@ -14,7 +14,7 @@
 
 import { prisma } from '@/lib/prisma';
 import { TrendReportGenerator } from '@/lib/trends/report/trend-report-generator';
-import { summarizeError } from '@/lib/utils/sanitize-error';
+import { runToExit } from './utils/run-to-exit';
 
 type ReportType = 'daily' | 'weekly' | 'monthly';
 
@@ -88,18 +88,9 @@ async function main() {
 
     console.log(`Successfully generated ${type} trend report: ${reportId}`);
     console.log(`Completed at: ${new Date().toISOString()}`);
-  } catch (error) {
-    console.error(`Failed to generate ${type} trend report:`, summarizeError(error, { stack: true }));
-    process.exit(1);
   } finally {
     await prisma.$disconnect();
   }
 }
 
-main()
-  // DB の接続が残ると、アイドルの接続が切れるまで（約 60 秒）プロセスが終わらないので、明示的に抜ける
-  .then(() => process.exit(process.exitCode ?? 0))
-  .catch((error) => {
-    console.error('Fatal error:', summarizeError(error, { stack: true }));
-    process.exit(1);
-  });
+void runToExit(main);

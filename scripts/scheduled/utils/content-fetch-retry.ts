@@ -154,16 +154,26 @@ export function hostOf(article: Pick<ContentFetchRetryArticle, 'id' | 'url'>): s
 
 const hatenaEnricher = new HatenaContentEnricher();
 
+type SiteArticle = Pick<ContentFetchRetryArticle, 'id' | 'url' | 'sourceId'>;
+
 /**
- * 記事の取り直しで、同時に要求を送らない単位（サイト）。ドメインの末尾 2 つにする。
+ * 取り直す記事の全体から、同時に要求を送らない単位（サイト）を返す関数を作る。単位はドメインの末尾 2 つ。
  *
  * `a.example.com` と `b.example.com` のように、ホストが違っても同じ事業者のサーバーのことが多いため。
  * `co.jp` のように無関係なサイトもまとまるが、同時に送る数が減るだけで害は無い。
- * はてなブログは、独自ドメインの記事も同じサーバーで、まとめて 429 で断られる（enrich-sleep.ts）ので、1 つにまとめる
+ * はてなブログは、独自ドメインの記事も同じサーバーで、まとめて 429 で断られる（enrich-sleep.ts）ので、1 つにまとめる。
+ * 独自ドメインがはてなブログかはソースで分かるので、同じホストの記事が別のソースから来ていても、同じ単位にする
  */
-export function siteOf(article: Pick<ContentFetchRetryArticle, 'id' | 'url' | 'sourceId'>): string {
-  if (hatenaEnricher.canHandle(article.url, article.sourceId)) return 'hatena';
-  return hostOf(article).split('.').slice(-2).join('.');
+export function siteResolver(
+  articles: SiteArticle[]
+): (article: SiteArticle) => string {
+  const hatenaHosts = new Set(
+    articles.filter((a) => hatenaEnricher.canHandle(a.url, a.sourceId)).map(hostOf)
+  );
+  return (article) => {
+    const host = hostOf(article);
+    return hatenaHosts.has(host) ? 'hatena' : host.split('.').slice(-2).join('.');
+  };
 }
 
 /**

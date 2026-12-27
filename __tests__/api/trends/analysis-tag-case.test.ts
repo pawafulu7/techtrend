@@ -42,7 +42,8 @@ describe('GET /api/trends/analysis (tag)', () => {
     const [timeline, related] = prismaMock.$queryRaw.mock.calls.map(sqlOf);
     expect(timeline).toContain('WHERE lower(t.name) = lower(?)');
     expect(related).toContain('WHERE lower(t1.name) = lower(?)');
-    expect(related).toContain('AND lower(t2.name) <> lower(?)');
+    // 小文字にした名前は一意（Tag_name_lower_key）なので、照合したタグの ID を除けば足りる
+    expect(related).toContain('AND at2."B" <> t1.id');
     // 入力の表記はそのまま渡す（小文字にするのは SQL 側）
     expect(prismaMock.$queryRaw.mock.calls[0]).toContain('mcp');
   });
@@ -75,21 +76,19 @@ describe('GET /api/trends/analysis: 無効化したソースの記事を数え�
     );
   });
 
-  it('全体: 上位タグとその時系列の両方', async () => {
-    prismaMock.$queryRaw.mockResolvedValueOnce([
-      { name: 'React', total_count: BigInt(3) },
-    ]);
-
+  it('全体: 上位タグとその時系列', async () => {
     const calledAt = Date.now();
     await GET(
       new NextRequest('http://localhost:3000/api/trends/analysis?days=30')
     );
     const calledBetween = [calledAt, Date.now()] as const;
 
-    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2);
+    // 上位タグと日ごとの件数を 1 本で取る
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
     // 期間（articleAggregationSql）の断片に、有効なソースと非表示でない条件が AND で入る
-    for (const call of prismaMock.$queryRaw.mock.calls) {
-      expectAnalysisPeriodSql(call, { days: 30, calledBetween });
-    }
+    expectAnalysisPeriodSql(prismaMock.$queryRaw.mock.calls[0], {
+      days: 30,
+      calledBetween,
+    });
   });
 });

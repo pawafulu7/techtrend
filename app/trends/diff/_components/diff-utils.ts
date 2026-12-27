@@ -23,7 +23,7 @@ export interface DiffSummaryResponse {
   week: string;
   previousWeek: string;
   data: DiffSummaryData[];
-  /** 関連記事の題名（記事の ID がキー）。これを入れる前に作られたキャッシュには無い */
+  /** 関連記事の題名（記事の ID がキー）。引けなかったときは無い */
   articles?: Record<string, RelatedArticle>;
   meta: {
     totalCategories: number;
