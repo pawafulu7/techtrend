@@ -10,16 +10,11 @@ import {
 } from 'lucide-react';
 import { HotTopicChip } from './topic-card';
 import { UpdatedRow, DeprecatedBadge } from './topic-list-items';
-import type {
-  ArticleInfo,
-  DiffSummaryResponse,
-  GroupedChanges,
-} from './diff-utils';
+import type { DiffSummaryResponse, GroupedChanges } from './diff-utils';
 
 interface DiffMainContentProps {
   data: DiffSummaryResponse;
   grouped: GroupedChanges;
-  articles: Record<string, ArticleInfo>;
   hoveredTopic: string | null;
   onHoverEnter: (key: string) => void;
   onHoverLeave: () => void;
@@ -28,11 +23,11 @@ interface DiffMainContentProps {
 export function DiffMainContent({
   data,
   grouped,
-  articles,
   hoveredTopic,
   onHoverEnter,
   onHoverLeave,
 }: DiffMainContentProps) {
+  const articles = data.articles ?? {};
   return (
     // RootLayout（app/layout.tsx）が既に <main> を持つため、ここは div。
     // ページに <main> が 2 つあるとランドマークナビゲーションが破綻する

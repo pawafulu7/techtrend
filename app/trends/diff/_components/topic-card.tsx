@@ -4,12 +4,13 @@ import Link from 'next/link';
 import { useId, useMemo, useState } from 'react';
 import { Sparkles, Zap, ArrowUpRight, ExternalLink } from 'lucide-react';
 import { cn } from '@/lib/utils';
-import { ArticleInfo, ChangeWithCategory, topicSearchHref } from './diff-utils';
+import type { RelatedArticle } from '@/lib/ai/diff-summary/related-articles';
+import { ChangeWithCategory, topicSearchHref } from './diff-utils';
 
 interface HotTopicChipProps {
   change: ChangeWithCategory;
   variant: 'new' | 'trending';
-  articles: Record<string, ArticleInfo>;
+  articles: Record<string, RelatedArticle>;
   hoveredTopic: string | null;
   onMouseEnter: (key: string) => void;
   onMouseLeave: () => void;

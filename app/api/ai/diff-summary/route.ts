@@ -9,6 +9,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { BatchStatus } from '@/lib/prisma-exports';
 import { getISOWeek, getPreviousISOWeek } from '@/lib/ai/diff-summary/iso-week';
+import { fetchRelatedArticles } from '@/lib/ai/diff-summary/related-articles';
 import {
   SOURCE_CATEGORIES,
   SourceCategoryId,
@@ -164,6 +165,9 @@ async function getDiffSummaryHandler(request: NextRequest) {
         promptVersion: s.promptVersion,
         generatedAt: s.generatedAt.toISOString(),
       })),
+      articles: await fetchRelatedArticles(
+        summaries.flatMap((s) => s.changes as DiffChange[])
+      ),
       meta: {
         totalCategories: Object.keys(SOURCE_CATEGORIES).length,
         summarizedCategories: summaries.length,

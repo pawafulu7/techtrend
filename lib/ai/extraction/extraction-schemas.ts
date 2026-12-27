@@ -15,8 +15,9 @@ import { z } from 'zod';
  * description に含めてはいけない汎用表現
  *
  * diff-summary-prompt.ts の「使用しない語」と同期すること。
- * プロンプトの散文ではなくスキーマで機械的に弾き、
- * llm-extraction-pipeline の既存リトライ（最大3回）で再生成させる。
+ * プロンプトの散文ではなくスキーマで機械的に弾く。弾くのは違反した項目だけで、
+ * 半分を超えて違反した応答は llm-extraction-pipeline の既存リトライ（最大3回）で再生成させる
+ * （diff-summary-prompt.ts の parseDiffSummaryResponse）。
  */
 export const DIFF_DESCRIPTION_BANNED_TERMS = [
   '見出し',
@@ -42,6 +43,9 @@ export const DIFF_DESCRIPTION_BANNED_TERMS_HINT =
 // 注: 「〜に関する」「〜について」で始めない、という書き出しの規則は
 // 機械判定が誤検知しやすい（リトライを空振りさせる）ため、
 // プロンプト側の指示に留めてスキーマでは強制しない。
+
+/** 1 トピックに付ける関連記事の数。分析の画面が 1 トピックに出す数と同じ */
+export const RELATED_ARTICLES_PER_TOPIC = 2;
 
 export const DiffChangeSchema = z.object({
   type: z.enum(['new', 'updated', 'deprecated', 'trending']),

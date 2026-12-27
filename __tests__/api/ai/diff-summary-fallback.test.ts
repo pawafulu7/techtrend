@@ -31,6 +31,7 @@ jest.mock('@/lib/prisma', () => ({
       findMany: jest.fn(),
       findFirst: jest.fn(),
     },
+    article: { findMany: jest.fn().mockResolvedValue([]) },
   },
 }));
 
@@ -125,6 +126,23 @@ describe('/api/ai/diff-summary GET fallback logic', () => {
     expect(data.requestedWeek).toBeUndefined();
     // findFirst should NOT be called when data exists
     expect(prismaMock.diffSummary.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('returns titles of related articles keyed by article id', async () => {
+    prismaMock.diffSummary.findMany.mockResolvedValueOnce([
+      createMockSummary({
+        changes: [{ topic: 'RAG', type: 'new', relatedArticleIds: ['a1', 'a2'] }],
+      }),
+    ]);
+    prismaMock.article.findMany.mockResolvedValueOnce([
+      { id: 'a1', title: 'Title 1', translatedTitle: '題名 1' },
+    ]);
+
+    const response = await GET(createRequest({ week: '2026-W08' }));
+
+    expect((await response.json()).articles).toEqual({
+      a1: { id: 'a1', title: '題名 1' },
+    });
   });
 
   it('falls back to latest week when requested week has no data (no category filter)', async () => {

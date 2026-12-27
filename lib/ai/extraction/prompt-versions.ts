@@ -33,8 +33,14 @@ interface PromptVersionInfo {
  */
 export const PROMPT_VERSION_INFO: Record<PromptType, PromptVersionInfo> = {
   'diff-summary': {
-    current: '1.8',
+    current: '1.9',
     history: [
+      {
+        version: '1.9',
+        date: '2026-12-27',
+        description:
+          'Stop asking the LLM to copy article IDs (attached in code instead); drop only the topics whose description fails validation instead of regenerating the whole response',
+      },
       {
         version: '1.8',
         date: '2026-08-16',
