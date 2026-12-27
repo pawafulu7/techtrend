@@ -42,6 +42,23 @@ export interface WithUserValidationContext {
 }
 
 /**
+ * セッションに入っている利用者から、削除の印を読む。印の欄が無いときは undefined（呼び出し元が DB を引く）。
+ *
+ * Better Auth の getSession は、呼ぶたびに DB からセッションと利用者を読む（lib/auth/auth.ts は
+ * session.cookieCache を使っていない）。利用者の行が無ければセッションごと null を返し、行があれば
+ * additionalFields の deletedAt も付くので、直後に同じ行をもう一度引く必要が無い。
+ * cookieCache を有効にすると、Cookie の中の古い利用者が返るので、この読み方はできなくなる
+ */
+function validatedUserFromSession(user: {
+  id: string;
+  deletedAt?: Date | null;
+}): ValidatedUser | undefined {
+  return user.deletedAt === undefined
+    ? undefined
+    : { id: user.id, deletedAt: user.deletedAt };
+}
+
+/**
  * Higher-order function to validate user existence before API execution
  *
  * Wraps a Next.js route handler with user validation logic. Automatically:
@@ -99,10 +116,12 @@ export function withUserValidation(handler: RouteHandler): RouteHandler {
     // Validate user exists in database and is not deleted
     let user: ValidatedUser | null;
     try {
-      user = await prisma.user.findUnique({
-        where: { id: session.user.id },
-        select: { id: true, deletedAt: true },
-      });
+      user =
+        validatedUserFromSession(session.user) ??
+        (await prisma.user.findUnique({
+          where: { id: session.user.id },
+          select: { id: true, deletedAt: true },
+        }));
     } catch (error) {
       return createValidationErrorResponse(request, error);
     }

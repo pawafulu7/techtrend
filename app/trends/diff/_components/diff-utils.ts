@@ -1,14 +1,10 @@
 import { DiffChange } from '@/lib/ai/extraction/extraction-schemas';
+import type { RelatedArticle } from '@/lib/ai/diff-summary/related-articles';
 import {
   canonicalTopicName,
   normalizeTopic,
   topicSearchTags,
 } from '@/lib/ai/extraction/topic-classifier';
-
-export interface ArticleInfo {
-  id: string;
-  title: string;
-}
 
 export interface DiffSummaryData {
   categorySlug: string;
@@ -27,6 +23,8 @@ export interface DiffSummaryResponse {
   week: string;
   previousWeek: string;
   data: DiffSummaryData[];
+  /** 関連記事の題名（記事の ID がキー）。引けなかったときは無い */
+  articles?: Record<string, RelatedArticle>;
   meta: {
     totalCategories: number;
     summarizedCategories: number;

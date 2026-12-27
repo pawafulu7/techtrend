@@ -179,6 +179,17 @@ describe('assignStories', () => {
         (ids as string[]).map((id, i) => [id, (storyIds as string[])[i]])
       );
 
+  it('組の検索の前に、このトランザクションの中だけ作業メモリを広げる', async () => {
+    const { db, tx } = createDb({ rows: [], pairs: [] });
+
+    await assignStories(db as never, { now: NOW });
+
+    const [strings, , workMem] = tx.$queryRaw.mock.calls[0];
+    // 3 つ目の引数 true は、トランザクションの終わりに戻す指定
+    expect(strings.join('?')).toMatch(/set_config\('work_mem', \?, true\)/);
+    expect(workMem).toBe('64MB');
+  });
+
   it('組になった記事に代表の ID を書き、まとめから外れた記事の storyId を消す', async () => {
     const { db, executeRaw } = createDb({
       rows: [

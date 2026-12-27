@@ -95,7 +95,7 @@ sequenceDiagram
 | メンテナンスモード（管理者判定は Redis キャッシュ + DB） | `proxy.ts:221-276` |
 | 保護パスガード（Cookie 存在確認のみ） | `proxy.ts:278-309` |
 | `setSecurityHeaders()` / `x-theme` | `proxy.ts:186`, `proxy.ts:311-320`, `lib/config/security-headers.ts` |
-| 保護ページのセッション取得 | `lib/auth/get-session.ts:4-9`（`getSession()`） |
+| 保護ページのセッション取得 | `lib/auth/get-session.ts:11-15`（`getSession()`） |
 | 管理者ページの DB-backed role 検証 | `lib/auth/admin-check.ts:12-26`（`requireAdmin()`） |
 | Better Auth 設定本体 | `lib/auth/auth.ts:51-191` |
 | API 用ラッパー | `lib/middleware/with-admin-auth.ts:41`、`lib/middleware/with-user-validation.ts:77`、`lib/middleware/with-rate-limit.ts:75`、`lib/middleware/csrf-protection.ts:295` |

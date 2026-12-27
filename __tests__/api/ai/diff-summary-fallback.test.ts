@@ -31,6 +31,7 @@ jest.mock('@/lib/prisma', () => ({
       findMany: jest.fn(),
       findFirst: jest.fn(),
     },
+    article: { findMany: jest.fn().mockResolvedValue([]) },
   },
 }));
 
@@ -125,6 +126,56 @@ describe('/api/ai/diff-summary GET fallback logic', () => {
     expect(data.requestedWeek).toBeUndefined();
     // findFirst should NOT be called when data exists
     expect(prismaMock.diffSummary.findFirst).not.toHaveBeenCalled();
+  });
+
+  it('returns titles of related articles keyed by article id', async () => {
+    prismaMock.diffSummary.findMany.mockResolvedValueOnce([
+      createMockSummary({
+        changes: [{ topic: 'RAG', type: 'new', relatedArticleIds: ['a1', 'a2'] }],
+      }),
+    ]);
+    prismaMock.article.findMany.mockResolvedValueOnce([
+      { id: 'a1', title: 'Title 1', translatedTitle: '題名 1' },
+    ]);
+
+    const response = await GET(createRequest({ week: '2026-W08' }));
+
+    expect((await response.json()).articles).toEqual({
+      a1: { id: 'a1', title: '題名 1' },
+    });
+    // 題名はキャッシュに入れない（記事の非表示やソースの無効化がすぐ効くように）
+    expect(mockCacheSet).toHaveBeenCalledTimes(1);
+    expect(mockCacheSet.mock.calls[0][1]).not.toHaveProperty('articles');
+  });
+
+  it('looks up titles on every request even when the summary is cached', async () => {
+    mockCacheGet.mockResolvedValueOnce({
+      success: true,
+      data: [{ changes: [{ topic: 'RAG', relatedArticleIds: ['a1', 'hidden'] }] }],
+    });
+    prismaMock.article.findMany.mockResolvedValueOnce([
+      { id: 'a1', title: 'Title 1', translatedTitle: null },
+    ]);
+
+    const response = await GET(createRequest({ week: '2026-W08' }));
+
+    expect(response.headers.get('X-Cache')).toBe('HIT');
+    expect((await response.json()).articles).toEqual({ a1: { id: 'a1', title: 'Title 1' } });
+    expect(prismaMock.diffSummary.findMany).not.toHaveBeenCalled();
+  });
+
+  it('returns the summary even when related titles cannot be fetched', async () => {
+    prismaMock.diffSummary.findMany.mockResolvedValueOnce([
+      createMockSummary({
+        changes: [{ topic: 'RAG', type: 'new', relatedArticleIds: ['a1'] }],
+      }),
+    ]);
+    prismaMock.article.findMany.mockRejectedValueOnce(new Error('connection reset'));
+
+    const response = await GET(createRequest({ week: '2026-W08' }));
+
+    expect(response.status).toBe(200);
+    expect((await response.json()).data).toHaveLength(1);
   });
 
   it('falls back to latest week when requested week has no data (no category filter)', async () => {

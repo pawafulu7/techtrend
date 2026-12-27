@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useCallback, useRef, useEffect, useMemo } from 'react';
+import { useState, useCallback, useRef, useMemo } from 'react';
 import { Button } from '@/components/ui-v2/button-v2';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { PageHeader } from '@/components/ui-v2/page-header';
@@ -18,13 +18,10 @@ import {
   getPreviousISOWeek,
   getNextISOWeek,
 } from '@/lib/ai/diff-summary/iso-week';
-import { DiffChange } from '@/lib/ai/extraction/extraction-schemas';
 import { DiffMainContent } from './diff-sections';
 import {
   formatWeekDisplay,
   getGroupedChanges,
-  type ArticleInfo,
-  type DiffSummaryData,
   type DiffSummaryResponse,
 } from './diff-utils';
 import logger from '@/lib/logger.client';
@@ -36,7 +33,6 @@ interface DiffContentProps {
 
 export function DiffContent({ initialData, initialWeek }: DiffContentProps) {
   const [data, setData] = useState<DiffSummaryResponse | null>(initialData);
-  const [articles, setArticles] = useState<Record<string, ArticleInfo>>({});
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [displayWeek, setDisplayWeek] = useState(
@@ -54,43 +50,6 @@ export function DiffContent({ initialData, initialWeek }: DiffContentProps) {
 
   const currentWeek = getISOWeek(new Date());
   const canGoNext = requestedWeek < currentWeek;
-
-  const fetchArticleTitles = useCallback(async (articleIds: string[]) => {
-    if (articleIds.length === 0) return;
-    try {
-      const response = await fetch(
-        `/api/articles?ids=${articleIds.slice(0, 20).join(',')}&fields=id,title`
-      );
-      if (response.ok) {
-        const result = await response.json();
-        const articlesMap: Record<string, ArticleInfo> = {};
-        result.articles?.forEach((a: ArticleInfo) => {
-          articlesMap[a.id] = a;
-        });
-        setArticles((prev) => ({ ...prev, ...articlesMap }));
-      }
-    } catch {
-      // Silent fail
-    }
-  }, []);
-
-  // 初期データの関連記事タイトルをmount時に取得
-  // SC化によりmount時にfetchDataが走らなくなったため、initialDataから直接抽出する
-  useEffect(() => {
-    if (data) {
-      const allArticleIds = data.data.flatMap((item: DiffSummaryData) =>
-        (item.changes || []).flatMap(
-          (c: DiffChange) => c.relatedArticleIds || []
-        )
-      );
-      if (allArticleIds.length > 0) {
-        // マウント時に initialData から関連記事IDを収集してタイトルをフェッチする
-        // eslint-disable-next-line react-hooks/set-state-in-effect
-        fetchArticleTitles([...new Set(allArticleIds)] as string[]);
-      }
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []); // mount時のみ実行
 
   const fetchData = useCallback(
     async (week: string, isRetry = false, originalWeek?: string) => {
@@ -123,13 +82,6 @@ export function DiffContent({ initialData, initialWeek }: DiffContentProps) {
           setFallbackRequestedWeek(null);
           setDisplayWeek(result.week);
         }
-        const allArticleIds: string[] = result.data.flatMap(
-          (d: DiffSummaryData) =>
-            d.changes.flatMap((c: DiffChange) => c.relatedArticleIds || [])
-        );
-        if (allArticleIds.length > 0) {
-          fetchArticleTitles([...new Set(allArticleIds)] as string[]);
-        }
       } catch (err) {
         // 生の error.message（API の英語の文言など）は画面に出さない（issue #701）
         logger.error({ err }, 'Failed to fetch diff summary');
@@ -142,7 +94,7 @@ export function DiffContent({ initialData, initialWeek }: DiffContentProps) {
         setLoading(false);
       }
     },
-    [fetchArticleTitles]
+    []
   );
 
   const handlePreviousWeek = () => {
@@ -266,7 +218,6 @@ export function DiffContent({ initialData, initialWeek }: DiffContentProps) {
         <DiffMainContent
           data={data}
           grouped={grouped}
-          articles={articles}
           hoveredTopic={hoveredTopic}
           onHoverEnter={setHoveredTopic}
           onHoverLeave={() => setHoveredTopic(null)}

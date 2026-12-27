@@ -54,6 +54,7 @@ describe('auth config invariants (#666)', () => {
     // secondaryStorage があると、セッションは既定で DB に入らず Prisma の削除が効かない
     expect(options.secondaryStorage).toBeUndefined();
     // cookieCache が有効だと、消したセッションが Cookie の有効期限まで通る
+    // （withUserValidation も、セッションの deletedAt が DB の今の値であることに頼っている）
     expect(options.session?.cookieCache?.enabled).not.toBe(true);
   });
 

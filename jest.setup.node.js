@@ -44,7 +44,6 @@ jest.mock('@/lib/auth/auth', () => ({
 
 jest.mock('@/lib/auth/get-session', () => ({
   getSession: jest.fn().mockResolvedValue(null),
-  getRequiredSession: jest.fn().mockRejectedValue(new Error('Unauthorized')),
 }));
 
 // DNS解決のモック（Issue #633 SSRF guard: lib/utils/url/ssrf-guard.ts が

@@ -8,9 +8,12 @@
 import { logger } from '@/lib/logger';
 import { ExtractionConfig } from '../llm-extraction-pipeline';
 import {
+  DiffChange,
+  DiffChangeSchema,
   DiffSummaryOutput,
   DiffSummaryOutputSchema,
   DIFF_DESCRIPTION_BANNED_TERMS_HINT,
+  RELATED_ARTICLES_PER_TOPIC,
   parseJSONFromLLM,
 } from '../extraction-schemas';
 import { getPromptVersion } from '../prompt-versions';
@@ -33,6 +36,13 @@ export interface TopicData {
   count: number;
   articleIds: string[];
   headlines: string[];
+}
+
+/** プロンプトに載せるトピック。記事の ID は LLM に渡さず、応答を受けた後にコード側で付ける */
+function toPromptTopics(
+  topics: { articleIds: string[] }[]
+): Record<string, unknown>[] {
+  return topics.map(({ articleIds: _articleIds, ...topic }) => topic);
 }
 
 /**
@@ -89,14 +99,14 @@ function buildDiffSummaryPrompt(input: unknown): string {
 閾値判定・汎用トピックの除外・type の決定は算出済みです。
 **type を再判定しないでください。** 下記の値をそのまま使ってください。
 
-${JSON.stringify(classified, null, 2)}
+${JSON.stringify(toPromptTopics(classified), null, 2)}
 
 ## 更新候補（あなたが判断する部分）
 両期間に十分な件数があるトピックです。
 見出しを読み、記事の焦点が変化していれば type="updated" として changes に含めてください。
 変化していなければ changes に入れず、unchanged に残してください。
 
-${JSON.stringify(updateCandidates, null, 2)}
+${JSON.stringify(toPromptTopics(updateCandidates), null, 2)}
 
 ## 変化なしと判定済みのトピック
 ${JSON.stringify(unchanged)}
@@ -112,7 +122,7 @@ ${JSON.stringify(unchanged)}
 「[数値変化]。[技術的な意義や実用面での影響を1文で]」
 
 ### 使用しない語
-次の語を含む description はスキーマ検証で弾かれます（自動で再生成されます）:
+次の語を含む description は検証で弾かれ、そのトピックは結果から落ちます:
 ${DIFF_DESCRIPTION_BANNED_TERMS_HINT}
 また「〜に関する」「〜について」で始めないこと。
 
@@ -137,8 +147,7 @@ ${DIFF_DESCRIPTION_BANNED_TERMS_HINT}
       "type": "new" | "updated" | "deprecated" | "trending",
       "topic": "トピック名",
       "description": "変化の説明（日本語、30文字以上、数値と具体的キーワード必須）",
-      "significance": "high" | "medium" | "low",
-      "relatedArticleIds": ["article_id_1"] // 任意
+      "significance": "high" | "medium" | "low"
     }
   ],
   "unchanged": ["トピック1", "トピック2"],
@@ -153,8 +162,7 @@ ${DIFF_DESCRIPTION_BANNED_TERMS_HINT}
       "type": "new",
       "topic": "Claude Code",
       "description": "0→8件。VS Code統合とMCP対応により、AIコーディング支援が実用段階に到達",
-      "significance": "high",
-      "relatedArticleIds": ["art_001", "art_002"]
+      "significance": "high"
     },
     {
       "type": "trending",
@@ -205,12 +213,32 @@ function parseDiffSummaryResponse(
   // topic と type はコード側の分類で上書きする。
   // プロンプトで「再判定しないこと」と指示しても保証にはならないため、
   // ここで機械的に突き合わせる。
+  // 応答の形は検証していないので、トピック名の読めない項目はここで除く
+  const rawChanges: DiffChange[] = Array.isArray(raw.changes)
+    ? raw.changes
+    : [];
   const byTopic = new Map(
-    raw.changes?.map((c) => [normalizeTopic(c.topic), c]) ?? []
+    rawChanges
+      .filter((c) => typeof c?.topic === 'string')
+      .map((c) => [normalizeTopic(c.topic), c])
   );
 
   const changes: DiffSummaryOutput['changes'] = [];
   const droppedTopics: string[] = [];
+  const invalidTopics: string[] = [];
+
+  // 検証を通らない項目（ほとんどは description の禁止語か長さ不足）は、その項目だけを落とす。
+  // 応答の全体を検証で弾くと、約 30 件のうち 1 件の違反で全件を作り直すことになり、
+  // 再試行を使い切ってそのカテゴリーの分析が残らない。
+  const adopt = (change: DiffChange): boolean => {
+    const checked = DiffChangeSchema.safeParse(change);
+    if (checked.success) {
+      changes.push(checked.data);
+      return true;
+    }
+    invalidTopics.push(change.topic);
+    return false;
+  };
 
   for (const t of classified) {
     const written = byTopic.get(normalizeTopic(t.topic));
@@ -220,12 +248,15 @@ function parseDiffSummaryResponse(
       droppedTopics.push(t.topic);
       continue;
     }
-    changes.push({
+    adopt({
       ...written,
       topic: t.topic,
       type: t.type,
+      relatedArticleIds: t.articleIds.slice(0, RELATED_ARTICLES_PER_TOPIC),
     });
   }
+  const adoptedClassified = changes.length;
+  const invalidClassified = invalidTopics.length;
 
   // 欠落の判定は changes の件数ではなく分類済みトピックの採用件数で行う。
   // changes には後段で updated も積まれるため、分類済みを全部落として
@@ -252,21 +283,49 @@ function parseDiffSummaryResponse(
   // updated は候補集合の中からのみ許可する
   // （分類にも候補にも無いトピックを LLM が足していた場合は、
   //   どちらのループにも入らないため自動的に捨てられる）
-  const acceptedUpdates = new Set<string>();
+  const handledUpdates = new Set<string>();
   for (const c of updateCandidates) {
     const key = normalizeTopic(c.topic);
     const written = byTopic.get(key);
     if (written && written.type === 'updated') {
-      changes.push({ ...written, topic: c.topic, type: 'updated' });
-      acceptedUpdates.add(key);
+      adopt({
+        ...written,
+        topic: c.topic,
+        type: 'updated',
+        relatedArticleIds: c.articleIds.slice(0, RELATED_ARTICLES_PER_TOPIC),
+      });
+      // 検証を通らずに落とした候補も、変化はあったので unchanged には回さない
+      handledUpdates.add(key);
     }
+  }
+
+  // 落とした項目の方が多いときは、残りだけでは分析にならないので再試行に乗せる。
+  // 分類済みだけでも確かめるのは、分類済みが全滅して updated だけ残る応答を採らないため
+  if (
+    invalidClassified > adoptedClassified ||
+    invalidTopics.length > changes.length
+  ) {
+    throw new Error(
+      `LLM response had ${invalidTopics.length} invalid changes (${changes.length} valid)`
+    );
+  }
+  if (invalidTopics.length > 0) {
+    logger.warn(
+      {
+        category: data.category,
+        invalidCount: invalidTopics.length,
+        adoptedCount: changes.length,
+        invalidTopics,
+      },
+      'Dropped invalid changes from diff summary'
+    );
   }
 
   // updated にならなかった候補は unchanged に回す
   const unchangedTopics = [
     ...unchanged,
     ...updateCandidates
-      .filter((c) => !acceptedUpdates.has(normalizeTopic(c.topic)))
+      .filter((c) => !handledUpdates.has(normalizeTopic(c.topic)))
       .map((c) => c.topic),
   ];
 

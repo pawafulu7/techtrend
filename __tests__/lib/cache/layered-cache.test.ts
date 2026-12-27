@@ -411,10 +411,11 @@ describe('LayeredCache', () => {
   });
 
   describe('件数キャッシュ（getArticleCount）', () => {
-    test('sortByが異なると別の件数キャッシュを使用', async () => {
+    test('日付で絞るときは、sortByが異なると別の件数キャッシュを使用', async () => {
       const params1: ArticleQueryParams = {
         sources: 'dev.to',
         sortBy: 'publishedAt',
+        dateFrom: '2026-01-01',
         page: 1,
         limit: 20,
       };
@@ -422,6 +423,7 @@ describe('LayeredCache', () => {
       const params2: ArticleQueryParams = {
         sources: 'dev.to',
         sortBy: 'createdAt',
+        dateFrom: '2026-01-01',
         page: 1,
         limit: 20,
       };
@@ -437,6 +439,20 @@ describe('LayeredCache', () => {
       // sortByが日付フィルタフィールドに影響するため別キャッシュ
       expect(fetcher1).toHaveBeenCalledTimes(1);
       expect(fetcher2).toHaveBeenCalledTimes(1);
+    });
+
+    test('日付で絞らないときは、並び順を変えても同じ件数キャッシュを使用', async () => {
+      const fetcher = jest.fn().mockResolvedValue({ total: 100 });
+
+      for (const sortBy of ['publishedAt', 'createdAt', 'bookmarks'] as const) {
+        const result = await cache.getArticleCount(
+          { sources: 'dev.to', sortBy, page: 1, limit: 20 },
+          fetcher
+        );
+        expect(result.total).toBe(100);
+      }
+
+      expect(fetcher).toHaveBeenCalledTimes(1);
     });
 
     test('pageとlimitを変更しても同じ件数キャッシュを使用', async () => {
@@ -500,7 +516,7 @@ describe('LayeredCache', () => {
 
       const params2: ArticleQueryParams = {
         search: 'TypeScript React', // 順序が異なるが正規化される
-        sortBy: 'publishedAt', // sortByはカウントキーに含まれるため揃える
+        sortBy: 'publishedAt',
         page: 2,
         limit: 50,
       };

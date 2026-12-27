@@ -342,14 +342,15 @@ export async function getDailyTrendReport(
       return { kind: 'not-found', requestedDate: dateKey };
     }
 
-    // 最新レポートの日付でナビゲーション情報を取得
-    const fallbackAdjacentDates = await generator.getAdjacentReportDates(
-      TrendPeriodType.DAILY,
-      latestReport.periodStart
-    );
-
-    const { enrichedData, evidenceArticles, verified } =
-      await enrichReportWithThumbnails(serializeReport(latestReport));
+    // 最新レポートの日付のナビゲーション情報と、レポートの記事は、互いに依存しないので並列に読む
+    const [fallbackAdjacentDates, { enrichedData, evidenceArticles, verified }] =
+      await Promise.all([
+        generator.getAdjacentReportDates(
+          TrendPeriodType.DAILY,
+          latestReport.periodStart
+        ),
+        enrichReportWithThumbnails(serializeReport(latestReport)),
+      ]);
 
     // フォールバックレスポンスはリクエスト日付のキーではキャッシュしない
     // （実際の日付のキーは通常フローでキャッシュ済みのはず）
@@ -368,14 +369,15 @@ export async function getDailyTrendReport(
     };
   }
 
-  // 前後のレポート日付を取得
-  const adjacentDates = await generator.getAdjacentReportDates(
-    TrendPeriodType.DAILY,
-    report.periodStart
-  );
-
-  const { enrichedData, evidenceArticles, verified } =
-    await enrichReportWithThumbnails(serializeReport(report));
+  // 前後のレポートの日付と、レポートの記事は、互いに依存しないので並列に読む
+  const [adjacentDates, { enrichedData, evidenceArticles, verified }] =
+    await Promise.all([
+      generator.getAdjacentReportDates(
+        TrendPeriodType.DAILY,
+        report.periodStart
+      ),
+      enrichReportWithThumbnails(serializeReport(report)),
+    ]);
 
   const response: DailyTrendResponse = {
     success: true,

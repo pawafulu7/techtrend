@@ -188,13 +188,19 @@ export class DigestService {
       );
     }
 
-    // 2. Check if user has category preferences (shared with the home filter, Issue #709)
-    const preferenceCount = await this.db.userCategoryPreference.count({
-      where: { userId },
-    });
+    // 2. Get user's category preferences (shared with the home filter, Issue #709) and all active
+    // categories in parallel
+    const [preferences, allCategories] = await Promise.all([
+      this.db.userCategoryPreference.findMany({
+        where: { userId },
+        select: { categoryId: true },
+      }),
+      this.getActiveCategoriesWithTiming(userId),
+    ]);
+    const categoryIds = preferences.map((p) => p.categoryId);
 
-    if (preferenceCount === 0) {
-      const allCategories = await this.getActiveCategoriesWithTiming(userId);
+    // 3. 分野を選んでいない利用者には、分野の一覧だけを返す
+    if (categoryIds.length === 0) {
       const emptyResponse: DigestResponse = {
         period,
         sections: [
@@ -209,16 +215,6 @@ export class DigestService {
       };
       return emptyResponse;
     }
-
-    // 3. Get user's categoryIds and all active categories in parallel
-    const [preferences, allCategories] = await Promise.all([
-      this.db.userCategoryPreference.findMany({
-        where: { userId },
-        select: { categoryId: true },
-      }),
-      this.getActiveCategoriesWithTiming(userId),
-    ]);
-    const categoryIds = preferences.map((p) => p.categoryId);
 
     // 4. Build sections in parallel with overfetch (dedupe after)
     const overfetchLimit =

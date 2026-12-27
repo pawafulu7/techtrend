@@ -216,6 +216,8 @@ jobs:
           artifact-name: 'ctrf-unit-report'
           fetch-previous-results: true
           previous-results-max: 10
+          # 既定（100）だと、公開 1 回ごとに過去約 300 回分の実行を調べて 50〜100 秒かかる。表に出す 10 回分だけ取る
+          max-previous-runs-to-fetch: 10
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         if: always()
@@ -235,6 +237,7 @@ jobs:
           artifact-name: 'ctrf-serial-unit-report'
           fetch-previous-results: true
           previous-results-max: 10
+          max-previous-runs-to-fetch: 10
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         if: always()
@@ -254,6 +257,7 @@ jobs:
           artifact-name: 'ctrf-component-report'
           fetch-previous-results: true
           previous-results-max: 10
+          max-previous-runs-to-fetch: 10
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         if: always()
@@ -499,6 +503,7 @@ jobs:
           artifact-name: 'ctrf-e2e-report'
           fetch-previous-results: true
           previous-results-max: 10
+          max-previous-runs-to-fetch: 10
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         if: always()

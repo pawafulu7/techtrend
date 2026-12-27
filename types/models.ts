@@ -14,6 +14,12 @@ export type ArticleWithRelations = Prisma.ArticleGetPayload<{
   include: { source: true; tags: true };
 }>;
 
+/**
+ * 記事カードに渡す記事。カードは本文と詳細な要約を使わないので、読まずに渡せるように外す
+ * （全部の列を持つ ArticleWithRelations もそのまま渡せる）
+ */
+export type ArticleCardData = Omit<ArticleWithRelations, 'content' | 'detailedSummary'>;
+
 export type SourceWithCount = Prisma.SourceGetPayload<{
   include: { _count: { select: { articles: true } } };
 }>;

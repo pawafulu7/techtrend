@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import { BatchStatus } from '@/lib/prisma-exports';
 import { getPreviousISOWeek } from '@/lib/ai/diff-summary';
+import { fetchRelatedArticles } from '@/lib/ai/diff-summary/related-articles';
 import {
   SOURCE_CATEGORIES,
   SourceCategoryId,
@@ -39,12 +40,16 @@ export async function fetchInitialDiffData(
     generatedAt: s.generatedAt.toISOString(),
   });
 
+  const allChanges = (rows: { changes: unknown }[]) =>
+    rows.flatMap((s) => s.changes as DiffChange[]);
+
   if (summaries.length > 0) {
     return {
       success: true,
       week,
       previousWeek: getPreviousISOWeek(week),
       data: summaries.map(mapSummary),
+      articles: await fetchRelatedArticles(allChanges(summaries)),
       meta: {
         totalCategories: Object.keys(SOURCE_CATEGORIES).length,
         summarizedCategories: summaries.length,
@@ -100,6 +105,7 @@ export async function fetchInitialDiffData(
     isFallback: true,
     requestedWeek: week,
     data: fallbackSummaries.map(mapSummary),
+    articles: await fetchRelatedArticles(allChanges(fallbackSummaries)),
     meta: {
       totalCategories: Object.keys(SOURCE_CATEGORIES).length,
       summarizedCategories: fallbackSummaries.length,

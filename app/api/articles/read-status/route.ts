@@ -77,18 +77,17 @@ async function getHandler(
       return NextResponse.json({ readArticleIds: [], unreadCount });
     }
 
-    // 件数と既読の ID を 1 回の往復で取る
-    const [unreadCount, readArticles] = await prisma.$transaction([
-      prisma.article.count({ where: unreadWhere }),
-      prisma.articleView.findMany({
-        where: {
-          userId: validatedUser.id,
-          isRead: true,
-          articleId: { in: articleIds },
-        },
-        select: { articleId: true },
-      }),
-    ]);
+    // 件数と既読の ID は、同じ接続で順に読む。$transaction で包むと BEGIN と COMMIT の往復が増える。Promise.all で
+    // 並べると、使える接続が 1 本しか無いときに新しい接続を待つ（往復 1 回よりずっと長い。lib/database-config.ts）
+    const unreadCount = await prisma.article.count({ where: unreadWhere });
+    const readArticles = await prisma.articleView.findMany({
+      where: {
+        userId: validatedUser.id,
+        isRead: true,
+        articleId: { in: articleIds },
+      },
+      select: { articleId: true },
+    });
 
     return NextResponse.json({
       readArticleIds: readArticles.map((a) => a.articleId),

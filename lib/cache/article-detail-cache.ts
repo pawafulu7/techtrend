@@ -138,6 +138,8 @@ export class ArticleDetailCache {
     }
 
     // DBから取得
+    // 共通するタグの数を中間表だけで先に数え、上位の 10 件を選んでから、題名・要約などの列とタグを引く
+    // （候補の全記事の要約まで並べ替えに載せない）。(A, B) が主キーなので DISTINCT は要らない
     // PrismaPg $queryRaw returns timestamps as strings and COUNT as BigInt.
     // We normalize to Date/number after the query.
     const rawResults = await prisma.$queryRaw<
@@ -156,40 +158,45 @@ export class ArticleDetailCache {
         tags: string | null;
       }[]
     >`
-      WITH RelatedArticles AS (
-        SELECT DISTINCT
-          a.id,
-          a.title,
-          a."translatedTitle",
-          a.summary,
-          a.url,
-          a."publishedAt",
-          a."sourceId",
-          s.name as "sourceName",
-          a."qualityScore",
-          a.difficulty,
-          COUNT(DISTINCT at."B") as "commonTags"
-        FROM "Article" a
-        JOIN "_ArticleToTag" at ON a.id = at."A"
-        JOIN "Source" s ON a."sourceId" = s.id
+      WITH matched AS (
+        SELECT at."A" AS article_id, COUNT(*) AS common_tags
+        FROM "_ArticleToTag" at
         WHERE at."B" = ANY(${tagIds}::text[])
-          AND a.id != ${articleId}
-          AND a."isHidden" = false
+          AND at."A" <> ${articleId}
+        GROUP BY at."A"
+      ),
+      top_related AS (
+        SELECT a.id, m.common_tags
+        FROM matched m
+        JOIN "Article" a ON a.id = m.article_id
+        WHERE a."isHidden" = false
           AND ${enabledSourceSql()}
           AND a."qualityScore" >= 30
-        GROUP BY a.id, a.title, a."translatedTitle", a.summary, a.url, a."publishedAt", a."sourceId", s.name, a."qualityScore", a.difficulty
-        HAVING COUNT(DISTINCT at."B") > 0
-        ORDER BY COUNT(DISTINCT at."B") DESC, a."publishedAt" DESC
+        ORDER BY m.common_tags DESC, a."publishedAt" DESC, a.id
         LIMIT 10
       )
       SELECT
-        ra.*,
-        STRING_AGG(t.id || '::' || t.name, '||') as tags
-      FROM RelatedArticles ra
-      LEFT JOIN "_ArticleToTag" at2 ON ra.id = at2."A"
-      LEFT JOIN "Tag" t ON at2."B" = t.id
-      GROUP BY ra.id, ra.title, ra."translatedTitle", ra.summary, ra.url, ra."publishedAt", ra."sourceId", ra."sourceName", ra."qualityScore", ra.difficulty, ra."commonTags"
-      ORDER BY ra."commonTags" DESC, ra."publishedAt" DESC
+        a.id,
+        a.title,
+        a."translatedTitle",
+        a.summary,
+        a.url,
+        a."publishedAt",
+        a."sourceId",
+        s.name as "sourceName",
+        a."qualityScore",
+        a.difficulty,
+        tr.common_tags as "commonTags",
+        (
+          SELECT STRING_AGG(t.id || '::' || t.name, '||')
+          FROM "_ArticleToTag" at2
+          JOIN "Tag" t ON t.id = at2."B"
+          WHERE at2."A" = a.id
+        ) as tags
+      FROM top_related tr
+      JOIN "Article" a ON a.id = tr.id
+      JOIN "Source" s ON s.id = a."sourceId"
+      ORDER BY tr.common_tags DESC, a."publishedAt" DESC, a.id
     `;
 
     // Normalize PrismaPg raw types: string→Date, BigInt→number

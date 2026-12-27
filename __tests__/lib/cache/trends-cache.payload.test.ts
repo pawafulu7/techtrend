@@ -55,6 +55,7 @@ import { RedisCache } from '@/lib/cache';
 import { keywordsCache } from '@/lib/cache/keywords-cache';
 import { trendsCache } from '@/lib/cache/trends-cache';
 import { tagCache } from '@/lib/cache/tag-cache';
+import { jstDateKeys } from '@/lib/utils/date';
 import { isStatsPeriodCountQuery } from '../../helpers/sql-fragments';
 
 // The global Prisma mapping exports the client directly.
@@ -107,9 +108,10 @@ it('page fills the keywords payload with series, total and aggregation time', as
 });
 
 it('page and API share the complete 7-day analysis, with zero-filled dates', async () => {
-  db.$queryRaw
-    .mockResolvedValueOnce([{ name: 'React', total_count: 2n }])
-    .mockResolvedValueOnce([]);
+  const [today] = jstDateKeys(new Date(), new Date());
+  db.$queryRaw.mockResolvedValueOnce([
+    { name: 'React', total_count: 2n, date: today, count: 2n },
+  ]);
   const page = await fetchAnalysisData(7);
   const result = await (
     await analysisGet(
@@ -119,8 +121,11 @@ it('page and API share the complete 7-day analysis, with zero-filled dates', asy
   delete result.cache;
   expect(result).toEqual(page);
   expect(page.timeline).toHaveLength(8);
-  expect(page.timeline.every((day) => day.React === 0)).toBe(true);
-  expect(db.$queryRaw).toHaveBeenCalledTimes(2);
+  expect(page.topTags).toEqual([{ name: 'React', totalCount: 2 }]);
+  // 記事の無い日は 0 で埋める
+  expect(page.timeline.map((day) => day.React)).toEqual([0, 0, 0, 0, 0, 0, 0, 2]);
+  // 上位タグと日ごとの件数を 1 本で取り、API はキャッシュを読む
+  expect(db.$queryRaw).toHaveBeenCalledTimes(1);
 });
 
 it('source distribution fills full stats instead of poisoning the API with a partial payload', async () => {

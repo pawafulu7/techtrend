@@ -1,6 +1,7 @@
 import { prisma } from '@/lib/prisma';
 import type { Prisma } from '@/lib/prisma-exports';
 import { summarizeError } from '@/lib/utils/sanitize-error';
+import { runToExit } from './utils/run-to-exit';
 
 /**
  * タグの統合のトランザクションの待ち時間と制限時間。
@@ -201,15 +202,9 @@ async function cleanTags() {
     );
 
     console.error('\n✅ タグのクリーンアップが完了しました');
-  } catch (error) {
-    console.error('❌ エラーが発生しました:', summarizeError(error, { stack: true }));
-    throw error;
   } finally {
     await prisma.$disconnect();
   }
 }
 
-cleanTags().catch((error) => {
-  console.error(summarizeError(error, { stack: true }));
-  process.exitCode = 1;
-});
+void runToExit(cleanTags);

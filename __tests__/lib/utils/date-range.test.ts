@@ -5,6 +5,7 @@ import {
   getRelativeTime,
   parseDateFromTo,
   getDateFieldForSort,
+  getCountDateFieldKey,
   DATE_RANGE_OPTIONS,
 } from '@/lib/utils/date-range';
 
@@ -235,6 +236,27 @@ describe('Date Utils', () => {
       expect(getDateFieldForSort('qualityScore')).toBe('publishedAt');
       expect(getDateFieldForSort('bookmarks')).toBe('publishedAt');
       expect(getDateFieldForSort(undefined)).toBe('publishedAt');
+    });
+  });
+
+  describe('getCountDateFieldKey', () => {
+    it.each([
+      ['期間の指定', { dateRange: 'week' }],
+      ['開始日', { dateFrom: '2026-01-01' }],
+      ['終了日', { dateTo: '2026-01-31' }],
+    ])('%sで絞るときは、並び順で決まる日付の列を返す', (_name, dates) => {
+      expect(getCountDateFieldKey('createdAt', dates)).toBe('createdAt');
+      expect(getCountDateFieldKey('qualityScore', dates)).toBe('publishedAt');
+      expect(getCountDateFieldKey(undefined, dates)).toBe('publishedAt');
+    });
+
+    it.each([
+      ['指定なし', {}],
+      ['すべての期間', { dateRange: 'all' }],
+      ['null', { dateRange: null, dateFrom: null, dateTo: null }],
+    ])('日付で絞らない（%s）ときは、並び順に関わらず none を返す', (_name, dates) => {
+      expect(getCountDateFieldKey('createdAt', dates)).toBe('none');
+      expect(getCountDateFieldKey('publishedAt', dates)).toBe('none');
     });
   });
 

@@ -8,8 +8,9 @@
  * 誤り約3件、0.80 で 59 ストーリー・誤り約12件（連載の別の回などが混ざる）。続報や同じ製品の
  * 別の発表をまとめないよう、精度の高い 0.85 を使う。
  */
-import type { PrismaClient } from '@/lib/prisma-exports';
+import { Prisma, type PrismaClient } from '@/lib/prisma-exports';
 import { env } from '@/lib/config/env';
+import { detoastedVector } from '@/lib/database/detoasted-vector';
 import {
   isJapaneseTitle,
   pickStoryRepresentative,
@@ -62,6 +63,13 @@ export interface StoryAssignmentResult {
 // 同時に走ったバッチどうしが、互いの書き込みの前に読んだ値で差分を書いてストーリーを割らないよう、
 // 読み取りから書き込みまでをこの番号のアドバイザリロックで1本に絞る
 const STORY_LOCK_KEY = 723_723;
+
+/**
+ * まとめ直しのトランザクションの中だけで使う作業メモリ。組の検索は 10 日分の埋め込み（約 22MB）を記事の数だけ
+ * 読み返すので、それがメモリに載る大きさにする（載らないと一時ファイルを読み返し、時間の大半がその読み込みになる。
+ * 期間内の記事が約 1 万件を超えると、また載らなくなる）
+ */
+const PAIR_SEARCH_WORK_MEM = '64MB';
 
 /**
  * 類似した組をつないで、2件以上の記事からなるグループに分ける（union-find）
@@ -173,7 +181,8 @@ export async function assignStories(
   return db.$transaction(
     async (tx) => {
       const [{ locked }] = await tx.$queryRaw<Array<{ locked: boolean }>>`
-        SELECT pg_try_advisory_xact_lock(${STORY_LOCK_KEY}) AS locked
+        SELECT pg_try_advisory_xact_lock(${STORY_LOCK_KEY}) AS locked,
+               set_config('work_mem', ${PAIR_SEARCH_WORK_MEM}, true)
       `;
       if (!locked) {
         return {
@@ -224,8 +233,9 @@ export async function assignStories(
 
       // 一覧に出る記事（非表示でなく、有効なソース）同士で、少なくとも片方が期間内の組だけを取る
       const pairs = await tx.$queryRaw<Array<{ a: string; b: string }>>`
-        WITH w AS (
-          SELECT a.id, a."publishedAt" AS p, e.embedding
+        WITH w AS MATERIALIZED (
+          SELECT a.id, a."publishedAt" AS p,
+                 ${detoastedVector(Prisma.sql`e.embedding`)} AS embedding
           FROM "Article" a
           INNER JOIN "Source" s ON s.id = a."sourceId" AND s.enabled = true
           INNER JOIN "ArticleEmbedding" e
@@ -323,7 +333,6 @@ export async function assignStories(
         groups,
       };
     },
-    // 本番（Neon）では組の検索だけで約21秒かかる（2026-10-05 に直近7日・約2,400件で計測）
     { timeout: 180_000, maxWait: 10_000 }
   );
 }

@@ -13,6 +13,7 @@ import { SummaryQualityChecker } from '@/lib/ai/service/quality-checker';
 import { contentAnalysisForLength } from '@/lib/ai/constants';
 import { parseArgs } from 'util';
 import { summarizeError } from '@/lib/utils/sanitize-error';
+import { runToExit } from './utils/run-to-exit';
 
 interface QualityCheckOptions {
   days?: number;
@@ -68,7 +69,7 @@ Examples:
   # Check specific source with verbose output
   npx tsx scripts/scheduled/quality-check.ts -s SOURCE_ID -v
 `);
-    process.exit(0);
+    return;
   }
 
   const options: QualityCheckOptions = {
@@ -87,9 +88,6 @@ Examples:
 
   try {
     await checkQuality(options);
-  } catch (error) {
-    console.error('❌ エラーが発生しました:', summarizeError(error, { stack: true }));
-    process.exit(1);
   } finally {
     await prisma.$disconnect();
   }
@@ -285,8 +283,5 @@ if (require.main === module) {
     process.exit(1);
   });
 
-  main().catch((error) => {
-    console.error('Fatal error:', summarizeError(error, { stack: true }));
-    process.exit(1);
-  });
+  void runToExit(main);
 }
