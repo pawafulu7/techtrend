@@ -11,6 +11,12 @@ import {
 } from '@/lib/ai/gemini-sdk';
 import { summarizeError } from '@/lib/utils/sanitize-error';
 import { GeminiCallTally } from '@/lib/ai/gemini-call-tally';
+import {
+  loadSavedVersions,
+  saveChangelogVersions,
+  savedTranslations,
+  type TranslatedEntry,
+} from './utils/changelog-store';
 
 const FETCH_TIMEOUT_MS = 30_000;
 const GEMINI_TIMEOUT_MS = 60_000;
@@ -49,11 +55,6 @@ async function fetchChangelog(rawUrl: string): Promise<string> {
   } finally {
     clearTimeout(timeoutId);
   }
-}
-
-interface TranslatedEntry {
-  titleJa: string;
-  contentJa: string;
 }
 
 /**
@@ -174,7 +175,8 @@ ${numberedEntries}`;
 async function collectChangelog(): Promise<boolean> {
   const startTime = Date.now();
   const tally = new GeminiCallTally();
-  let totalVersionsUpserted = 0;
+  let totalVersions = 0;
+  let totalWrittenVersions = 0;
   let totalEntries = 0;
   let totalTranslated = 0;
 
@@ -188,8 +190,6 @@ async function collectChangelog(): Promise<boolean> {
 
   try {
     for (const projectConfig of PROJECTS) {
-      let projectEntries = 0;
-      let projectTranslated = 0;
       console.log(`[INFO] Fetching changelog for ${projectConfig.name}...`);
 
       // Fetch CHANGELOG.md
@@ -228,22 +228,10 @@ async function collectChangelog(): Promise<boolean> {
       let translationMap = new Map<string, TranslatedEntry>();
       const newlyTranslatedKeys = new Set<string>();
 
-      // 保存済みの訳は、キーの有無にかかわらず読み込んで引き継ぐ。下で版ごとに項目を消して
-      // 作り直すので、読まないと保存済みの訳が空で上書きされる（以前はキーが無いと訳が全部消えた）
-      const existingEntries = await prisma.changelogEntry.findMany({
-        where: {
-          version: { projectId: project.id },
-          titleJa: { not: null },
-          contentJa: { not: null },
-        },
-        select: { content: true, titleJa: true, contentJa: true },
-      });
-      const existingTranslations = new Map<string, TranslatedEntry>();
-      for (const e of existingEntries) {
-        if (e.titleJa && e.contentJa) {
-          existingTranslations.set(e.content, { titleJa: e.titleJa, contentJa: e.contentJa });
-        }
-      }
+      // 保存済みの訳は、キーの有無にかかわらず引き継ぐ。引き継がないと、保存済みの版と違うと判定され、
+      // 訳が空で上書きされる（以前はキーが無いと訳が全部消えた）
+      const savedVersions = await loadSavedVersions(prisma, project.id);
+      const existingTranslations = savedTranslations(savedVersions);
 
       if (translationEnabled) {
         // Find entries that need translation (deduplicate across versions)
@@ -275,61 +263,28 @@ async function collectChangelog(): Promise<boolean> {
         if (!translationMap.has(k)) translationMap.set(k, v);
       }
 
-      // Upsert versions and entries
-      for (const parsedVersion of parsed.versions) {
-        // Upsert version
-        const version = await prisma.changelogVersion.upsert({
-          where: {
-            projectId_version: {
-              projectId: project.id,
-              version: parsedVersion.version,
-            },
-          },
-          create: {
-            projectId: project.id,
-            version: parsedVersion.version,
-            sortOrder: parsedVersion.sortOrder,
-          },
-          update: {
-            sortOrder: parsedVersion.sortOrder,
-          },
-        });
+      const { created, updated, unchanged } = await saveChangelogVersions(
+        prisma,
+        project.id,
+        parsed.versions,
+        savedVersions,
+        translationMap
+      );
 
-        // Replace entries within a transaction (deleteMany + createMany)
-        const entryData = parsedVersion.entries.map((entry, index) => {
-          const translated = translationMap.get(entry.content) || null;
-          if (translated && newlyTranslatedKeys.has(entry.content)) {
-            totalTranslated++;
-            projectTranslated++;
-          }
-          return {
-            versionId: version.id,
-            content: entry.content,
-            titleJa: translated?.titleJa || null,
-            contentJa: translated?.contentJa || null,
-            category: entry.category,
-            orderIndex: index,
-          };
-        });
+      const projectEntries = parsed.versions.flatMap((v) => v.entries);
+      const projectTranslated = projectEntries.filter((entry) =>
+        newlyTranslatedKeys.has(entry.content)
+      ).length;
+      totalVersions += parsed.versions.length;
+      totalWrittenVersions += created + updated;
+      totalEntries += projectEntries.length;
+      totalTranslated += projectTranslated;
 
-        await prisma.$transaction([
-          prisma.changelogEntry.deleteMany({
-            where: { versionId: version.id },
-          }),
-          prisma.changelogEntry.createMany({
-            data: entryData,
-          }),
-        ]);
-
-        totalVersionsUpserted++;
-        totalEntries += entryData.length;
-        projectEntries += entryData.length;
-      }
-
-      console.log(`[INFO] ${projectConfig.name}: ${parsed.versions.length} versions, ${projectEntries} entries upserted (${projectTranslated} translated)`);
+      console.log(`[INFO] ${projectConfig.name}: ${created} versions created, ${updated} updated, ${unchanged} unchanged (${projectEntries.length} entries, ${projectTranslated} translated)`);
     }
 
-    // Cache invalidation（changelog名前空間を直接クリア）
+    // Cache invalidation（changelog名前空間を直接クリア）。版が変わらない日も、上の upsert で
+    // プロジェクトの名前や URL が変わることがあるので、毎回消す
     console.log('[INFO] Invalidating changelog cache...');
     try {
       const changelogCache = new RedisCache({
@@ -346,7 +301,7 @@ async function collectChangelog(): Promise<boolean> {
     }
 
     const duration = Math.round((Date.now() - startTime) / 1000);
-    console.log(`[INFO] Changelog collection completed in ${duration}s: ${totalVersionsUpserted} versions, ${totalEntries} entries, ${totalTranslated} translated`);
+    console.log(`[INFO] Changelog collection completed in ${duration}s: ${totalVersions} versions (${totalWrittenVersions} written), ${totalEntries} entries, ${totalTranslated} translated`);
     console.log(`[INFO] ${tally.summary()}`);
     if (tally.allFailed) {
       console.error('[ERROR] All Gemini translation requests failed');

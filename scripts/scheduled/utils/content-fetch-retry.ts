@@ -9,6 +9,7 @@
 import { prisma } from '@/lib/prisma';
 import { Prisma, SkipReason } from '@/lib/prisma-exports';
 import type { IContentEnricher } from '@/lib/enrichers';
+import { HatenaContentEnricher } from '@/lib/enrichers/hatena';
 import { isEnrichmentSkipped } from '@/lib/fetchers/config/foreign-rss-sources';
 import { noContentSkipReason } from '@/lib/summary/pending-articles';
 import { isYouTubeVideoUrl } from '@/lib/utils/url/youtube';
@@ -53,7 +54,7 @@ export const HOST_FAILURE_LIMIT = 3;
 /** 1 件の取り直しにかける時間の上限（enricher の中の再試行を含む） */
 export const RETRY_FETCH_TIMEOUT_MS = 20_000;
 
-/** 取り直しの後に待つ最小の時間。いろいろなサイトに順に要求を送るので、ソース別の待ち時間が 0 でも空ける */
+/** 取り直しの後、同じサイトの次の記事まで空ける最小の時間。ソース別の待ち時間が 0 でも空ける */
 export const RETRY_MIN_SLEEP_MS = 1000;
 
 /**
@@ -149,6 +150,20 @@ export function hostOf(article: Pick<ContentFetchRetryArticle, 'id' | 'url'>): s
   } catch {
     return `invalid:${article.id}`;
   }
+}
+
+const hatenaEnricher = new HatenaContentEnricher();
+
+/**
+ * 記事の取り直しで、同時に要求を送らない単位（サイト）。ドメインの末尾 2 つにする。
+ *
+ * `a.example.com` と `b.example.com` のように、ホストが違っても同じ事業者のサーバーのことが多いため。
+ * `co.jp` のように無関係なサイトもまとまるが、同時に送る数が減るだけで害は無い。
+ * はてなブログは、独自ドメインの記事も同じサーバーで、まとめて 429 で断られる（enrich-sleep.ts）ので、1 つにまとめる
+ */
+export function siteOf(article: Pick<ContentFetchRetryArticle, 'id' | 'url' | 'sourceId'>): string {
+  if (hatenaEnricher.canHandle(article.url, article.sourceId)) return 'hatena';
+  return hostOf(article).split('.').slice(-2).join('.');
 }
 
 /**

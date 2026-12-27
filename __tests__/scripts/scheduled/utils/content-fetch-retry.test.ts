@@ -17,6 +17,7 @@ import {
   hostOf,
   isHostLevelFailure,
   retryContentFetch,
+  siteOf,
   type ContentFetchRetryArticle,
 } from '@/scripts/scheduled/utils/content-fetch-retry';
 
@@ -324,5 +325,33 @@ describe('retryContentFetch', () => {
     const result = await retryContentFetch(article(), new HostThrottle(), deps(enricher));
 
     expect(result).toBe('conflict');
+  });
+});
+
+describe('siteOf', () => {
+  it.each([
+    ['https://example.com/a', 'example.com'],
+    ['https://one.blog.example.com/a', 'example.com'],
+    ['https://two.example.co.jp/a', 'co.jp'],
+    ['https://localhost/a', 'localhost'],
+  ])('%s は %s にまとめる', (url, site) => {
+    expect(siteOf(article({ url }))).toBe(site);
+  });
+
+  it('はてなブログは、独自ドメインの記事も 1 つのサイトとして扱う', () => {
+    const sites = [
+      article({ url: 'https://one.hatenablog.com/entry/1' }),
+      article({ url: 'https://two.hatenablog.jp/entry/1' }),
+      article({ url: 'https://tech.nri-net.com/entry/1' }),
+      article({ url: 'https://unlisted.example.org/entry/1', sourceId: 'hatena_blog_dev' }),
+    ].map(siteOf);
+
+    expect(new Set(sites).size).toBe(1);
+    expect(siteOf(article({ url: 'https://unlisted.example.org/entry/1' }))).toBe('example.org');
+  });
+
+  it('URL を読めない記事は、記事ごとに別のサイトとして扱う', () => {
+    const [a, b] = ['a1', 'a2'].map((id) => siteOf(article({ id, url: 'not a url' })));
+    expect(a).not.toBe(b);
   });
 });

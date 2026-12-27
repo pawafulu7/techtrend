@@ -209,7 +209,10 @@ async function cleanTags() {
   }
 }
 
-cleanTags().catch((error) => {
-  console.error(summarizeError(error, { stack: true }));
-  process.exitCode = 1;
-});
+cleanTags()
+  // DB の接続が残ると、アイドルの接続が切れるまで（約 60 秒）プロセスが終わらないので、明示的に抜ける
+  .then(() => process.exit(process.exitCode ?? 0))
+  .catch((error) => {
+    console.error(summarizeError(error, { stack: true }));
+    process.exit(1);
+  });

@@ -25,9 +25,11 @@ import {
   contentFetchRetryWhere,
   recoveredWithoutSummaryWhere,
   retryContentFetch,
+  siteOf,
   type ContentFetchRetryOutcome,
 } from './utils/content-fetch-retry';
 import { resolveEnrichSleepMs } from './utils/enrich-sleep';
+import { runKeyedPool } from './utils/keyed-pool';
 
 const logger = createLogger('retry-content-fetch');
 
@@ -38,6 +40,11 @@ const DEFAULT_MAX_MINUTES = 40;
  * limit より多めに読む
  */
 const CANDIDATE_POOL_FACTOR = 5;
+/**
+ * 同時に取り直す記事の数。時間のほとんどは相手の応答と、取り直しの後の待ちなので、別のサイトの記事を並べて進める。
+ * 同じサイトの記事は同時に取りに行かず、これまでどおり間を空ける
+ */
+const FETCH_CONCURRENCY = 4;
 /** 前回までに取り直せたのに要約の無い記事を、1 回に作り直す数の上限 */
 const MAX_PENDING_SUMMARIES = 100;
 /**
@@ -173,13 +180,12 @@ async function main(): Promise<number> {
   const recoveredIds: string[] = [];
   // 記事に何かを試した数（ホストの都合で見送った記事は数えない）。limit に届いたら終える
   let processed = 0;
+  let inFlight = 0;
+  let reachedDeadline = false;
 
-  for (const article of articles) {
-    if (processed >= limit) break;
-    if (Date.now() >= deadline) {
-      logger.info({ processed }, 'Reached the time limit; the rest is left for the next run');
-      break;
-    }
+  const retryOne = async (article: (typeof articles)[number]): Promise<void> => {
+    // 最初の await より前に数える（後にすると、別の枠の canStart が古い数を見て limit を超える）
+    inFlight++;
     let fetchStarted = false;
     try {
       const outcome = await retryContentFetch(article, throttle, {
@@ -197,11 +203,29 @@ async function main(): Promise<number> {
       processed++;
       logger.warn({ articleId: article.id, errorSummary: summarizeError(error) }, 'Content fetch retry failed');
     } finally {
-      // 要求を送ったら、書き込みが競合で空振りしても、例外で失敗しても待つ
-      if (fetchStarted) {
-        await sleep(Math.max(resolveEnrichSleepMs(article.sourceId), RETRY_MIN_SLEEP_MS));
-      }
+      inFlight--;
     }
+    // 要求を送ったら、書き込みが競合で空振りしても、例外で失敗しても待つ（待つ間、同じサイトの次の記事は始まらない）
+    if (fetchStarted) {
+      await sleep(Math.max(resolveEnrichSleepMs(article.sourceId), RETRY_MIN_SLEEP_MS));
+    }
+  };
+
+  await runKeyedPool(
+    articles,
+    {
+      concurrency: FETCH_CONCURRENCY,
+      keyOf: siteOf,
+      canStart: () => {
+        reachedDeadline ||= Date.now() >= deadline;
+        // 処理中の分も数えて、limit を超えて始めない
+        return !reachedDeadline && processed + inFlight < limit;
+      },
+    },
+    retryOne
+  );
+  if (reachedDeadline) {
+    logger.info({ processed }, 'Reached the time limit; the rest is left for the next run');
   }
 
   const summaryIds = [...new Set([...pendingSummaryIds, ...recoveredIds])];
