@@ -154,6 +154,25 @@ export function getDateFieldForSort(
 }
 
 /**
+ * 件数のキャッシュのキーに入れる、日付の条件が見る列。並び順が件数に効くのは、日付で絞るときに
+ * どの列を見るかだけなので、日付で絞らなければ 'none'（並び順を変えても同じ件数を使い回す）
+ */
+export function getCountDateFieldKey(
+  sortBy: string | undefined,
+  dates: {
+    dateRange?: string | null;
+    dateFrom?: string | null;
+    dateTo?: string | null;
+  }
+): 'publishedAt' | 'createdAt' | 'none' {
+  const filtersByDate =
+    dates.dateFrom ||
+    dates.dateTo ||
+    (dates.dateRange && dates.dateRange !== 'all');
+  return filtersByDate ? getDateFieldForSort(sortBy) : 'none';
+}
+
+/**
  * 日付をフォーマット
  * @param date - フォーマットする日付
  * @returns フォーマットされた文字列 (YYYY-MM-DD)

@@ -14,6 +14,7 @@ import { normalizeArticleCategory } from '@/lib/articles/article-category-normal
 import {
   getDateRangeFilter,
   parseDateFromTo,
+  getCountDateFieldKey,
   getDateFieldForSort,
 } from '@/lib/utils/date-range';
 import { prisma } from '@/lib/prisma';
@@ -370,7 +371,7 @@ export async function fetchTotalCount(params: CountParams): Promise<number> {
       dateRange: params.dateRange || 'all',
       dateFrom: params.dateFrom || '',
       dateTo: params.dateTo || '',
-      sortBy: params.finalSortBy,
+      dateField: getCountDateFieldKey(params.finalSortBy, params),
       readFilter: params.readFilter || 'all',
       category: params.category || 'all',
       userId: isUserScopedCount ? (params.userId ?? 'anonymous') : 'n/a',

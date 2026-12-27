@@ -3,6 +3,7 @@ import type { PaginatedResponse } from '@/types/api';
 import type { ArticleWithRelations } from '@/types/models';
 import logger from '@/lib/logger';
 import { env } from '@/lib/config/env';
+import { getCountDateFieldKey } from '@/lib/utils/date-range';
 import { cacheKeyValue } from './constants';
 
 /**
@@ -268,7 +269,7 @@ export class LayeredCache {
 
   /**
    * 件数キャッシュ用のキーを生成
-   * sortOrder, page, limit と取得列の指定を除外。日付条件に影響する sortBy は含める
+   * 並び順・page・limit と取得列の指定を除外。並び順は、日付で絞るときに見る列だけを含める
    */
   private generateCountKey(params: ArticleQueryParams): string {
     // 検索キーワードを正規化（スペース区切りでソート）- generateSearchKey と同一ロジック
@@ -282,11 +283,10 @@ export class LayeredCache {
       : '';
 
     // 件数に影響するパラメータのみを使用（ページネーションは除外）
-    // sortByは日付フィルタのフィールド選択に影響するため含める
     const countParams = {
       ...this.getFilterKeyParams(params),
       search: normalizedSearch || 'none',
-      sortBy: params.sortBy || 'publishedAt',
+      dateField: getCountDateFieldKey(params.sortBy, params),
     };
 
     const sortedParams = Object.entries(countParams)

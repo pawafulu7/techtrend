@@ -13,7 +13,7 @@ import { SourceArticleSections } from './_components/source-article-sections';
 import { ArrowLeft, ExternalLink, Calendar, Tag, BarChart } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { ja } from 'date-fns/locale';
-import type { ArticleWithRelations } from '@/types/models';
+import type { ArticleCardData } from '@/types/models';
 import type { Source } from '@/lib/prisma-exports';
 import { prisma } from '@/lib/prisma';
 
@@ -26,10 +26,13 @@ interface SourceDetail {
     publishFrequency: number;
     lastPublished: Date | null;
   };
-  recentArticles: ArticleWithRelations[];
-  topArticles: ArticleWithRelations[];
+  recentArticles: ArticleCardData[];
+  topArticles: ArticleCardData[];
   tagDistribution: Record<string, number>;
 }
+
+/** カードで使わない列。読むと、15 件分の本文がカードの props としてページの HTML に入る */
+const CARD_UNUSED_COLUMNS = { content: true, detailedSummary: true } as const;
 
 async function getSourceDetail(id: string): Promise<SourceDetail | null> {
   const source = await prisma.source.findUnique({
@@ -65,6 +68,7 @@ async function getSourceDetail(id: string): Promise<SourceDetail | null> {
 
     prisma.article.findMany({
       where: { sourceId: id, isHidden: false },
+      omit: CARD_UNUSED_COLUMNS,
       include: {
         source: true,
         tags: true,
@@ -77,6 +81,7 @@ async function getSourceDetail(id: string): Promise<SourceDetail | null> {
 
     prisma.article.findMany({
       where: { sourceId: id, isHidden: false },
+      omit: CARD_UNUSED_COLUMNS,
       include: {
         source: true,
         tags: true,

@@ -93,19 +93,19 @@ async function getHandler(
       article: { isHidden: false },
     };
 
-    // 件数と一覧を 1 回の往復で取る（READ COMMITTED なので、同じ時点の結果になるとは限らない）
-    const [total, views] = await prisma.$transaction([
-      prisma.articleView.count({ where }),
-      prisma.articleView.findMany({
-        where,
-        include: {
-          article: articleSelect,
-        },
-        orderBy: { viewedAt: 'desc' },
-        skip,
-        take: limit,
-      }),
-    ]);
+    // 件数と一覧は、同じ接続で順に読む。$transaction で包むと BEGIN と COMMIT の往復が増える（READ COMMITTED
+    // なので、包んでも同じ時点の結果になるとは限らない）。Promise.all で並べると、使える接続が 1 本しか
+    // 無いときに新しい接続を待つ（往復 1 回よりずっと長い。lib/database-config.ts）
+    const total = await prisma.articleView.count({ where });
+    const views = await prisma.articleView.findMany({
+      where,
+      include: {
+        article: articleSelect,
+      },
+      orderBy: { viewedAt: 'desc' },
+      skip,
+      take: limit,
+    });
 
     return NextResponse.json({
       views: views.map((v) => ({

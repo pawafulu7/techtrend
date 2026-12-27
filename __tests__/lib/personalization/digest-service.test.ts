@@ -60,7 +60,6 @@ describe('DigestService', () => {
     service = new DigestService(prismaMock, mockCache);
 
     // デフォルトのPrismaモック設定（mockDeepのメソッドに直接設定）
-    prismaMock.userCategoryPreference.count.mockResolvedValue(0);
     prismaMock.userCategoryPreference.findMany.mockResolvedValue([]);
     prismaMock.interestCategory.findMany.mockResolvedValue([
       { name: 'フロントエンド' },
@@ -91,12 +90,10 @@ describe('DigestService', () => {
       expect(result).toEqual(cachedResponse);
       expect(mockCache.get).toHaveBeenCalledWith('digest:v3:user-1:daily');
       // キャッシュヒット時はDBアクセスしない
-      expect(prismaMock.userCategoryPreference.count).not.toHaveBeenCalled();
+      expect(prismaMock.userCategoryPreference.findMany).not.toHaveBeenCalled();
     });
 
     it('プリファレンスが無い場合はhasPreferences: falseで空記事の3セクションを返す', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(0);
-
       const result = await service.getDigest('user-1', 'daily');
 
       expect(result.hasPreferences).toBe(false);
@@ -118,7 +115,6 @@ describe('DigestService', () => {
 
     it('プリファレンスがある場合は3セクション全てを返す', async () => {
       // プリファレンス設定
-      prismaMock.userCategoryPreference.count.mockResolvedValue(2);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
         { categoryId: 'cat-2' },
@@ -226,7 +222,6 @@ describe('DigestService', () => {
     });
 
     it('重複排除: overfetchで取得した結果が優先順位通りにdedupeされる', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -267,7 +262,6 @@ describe('DigestService', () => {
     });
 
     it('キャッシュミス時に記事があればキャッシュへ保存する', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -299,7 +293,6 @@ describe('DigestService', () => {
     });
 
     it('全セクション正常空（all ok: true）の場合はNEGATIVE_CACHE_TTLでキャッシュする', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -315,8 +308,6 @@ describe('DigestService', () => {
 
     it('キャッシュ読み込み失敗時もDBから取得して正常に動作する', async () => {
       mockCache.get.mockRejectedValue(new Error('Redis connection failed'));
-      prismaMock.userCategoryPreference.count.mockResolvedValue(0);
-
       const result = await service.getDigest('user-1', 'daily');
 
       // キャッシュエラーでも正常レスポンスを返す
@@ -327,7 +318,6 @@ describe('DigestService', () => {
 
     it('キャッシュ書き込み失敗時もレスポンスを返す', async () => {
       mockCache.set.mockRejectedValue(new Error('Redis write failed'));
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -358,7 +348,6 @@ describe('DigestService', () => {
     });
 
     it('おすすめの問い合わせが失敗した場合、personalizedセクションは空になる', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -410,7 +399,6 @@ describe('DigestService', () => {
     // =========================================================================
 
     it('3セクションが並列実行されること（Promise.allによる同時起動）', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -456,7 +444,6 @@ describe('DigestService', () => {
     // =========================================================================
 
     it('dedupe: personalizedに含まれる記事はmustReadから除外される', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -530,7 +517,6 @@ describe('DigestService', () => {
     });
 
     it('dedupe: personalizedとmustRead両方に含まれる記事はmissedからも除外される', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -589,7 +575,6 @@ describe('DigestService', () => {
     // =========================================================================
 
     it('negative cache: 全セクション空かつ全ok時はNEGATIVE_CACHE_TTL(300)でキャッシュする', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -606,7 +591,6 @@ describe('DigestService', () => {
     });
 
     it('negative cache: 障害含む空（ok: false あり）はキャッシュしない', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -628,7 +612,6 @@ describe('DigestService', () => {
     // =========================================================================
 
     it('DigestResponseにselectedCategoriesとcategoriesフィールドが含まれる', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(2);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
         { categoryId: 'cat-2' },
@@ -644,8 +627,6 @@ describe('DigestService', () => {
     });
 
     it('プリファレンスなし時のDigestResponseにも selectedCategories と categories が含まれる', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(0);
-
       const result = await service.getDigest('user-1', 'daily');
 
       expect(result.selectedCategories).toEqual([]);
@@ -655,7 +636,6 @@ describe('DigestService', () => {
 
   describe('shared category preferences', () => {
     it('getDigest should read the categories shared with the home filter', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(1);
       prismaMock.userCategoryPreference.findMany.mockResolvedValue([
         { categoryId: 'cat-1' },
       ]);
@@ -664,9 +644,6 @@ describe('DigestService', () => {
       await service.getDigest('user-1', 'daily');
 
       // 分野はホームと共通（Issue #709）。ホームの絞り込みのオン/オフには関係なく読む
-      expect(prismaMock.userCategoryPreference.count).toHaveBeenCalledWith({
-        where: { userId: 'user-1' },
-      });
       expect(prismaMock.userCategoryPreference.findMany).toHaveBeenCalledWith({
         where: { userId: 'user-1' },
         select: { categoryId: true },
@@ -674,16 +651,14 @@ describe('DigestService', () => {
     });
 
     it('should return empty sections when user has no category preferences', async () => {
-      prismaMock.userCategoryPreference.count.mockResolvedValue(0);
-
       const result = await service.getDigest('user-1', 'daily');
 
       expect(result.hasPreferences).toBe(false);
       expect(result.sections).toHaveLength(3);
       expect(result.sections.every((s) => s.articles.length === 0)).toBe(true);
 
-      // findMany should not be called when count is 0 (early return)
-      expect(prismaMock.userCategoryPreference.findMany).not.toHaveBeenCalled();
+      // 分野が無ければ、記事のクエリは流さない
+      expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
     });
   });
 

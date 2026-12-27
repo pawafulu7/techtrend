@@ -1,5 +1,4 @@
 import { prisma } from '@/lib/prisma';
-import { Prisma } from '@/lib/prisma-exports';
 import { trendsCache } from '@/lib/cache/trends-cache';
 import { articleAggregationSql } from '@/lib/database/article-aggregation-filter';
 import { jstDateKeys } from '@/lib/utils/date';
@@ -33,11 +32,12 @@ async function loadTrendAnalysis(days: number, tagName?: string) {
   const period = articleAggregationSql('a', { from: startDate, to: now });
 
   if (tagName) {
-    // 特定タグの時系列データ
-    const tagData = await prisma.$queryRaw<{ date: string; count: bigint }[]>`
+    // 特定タグの時系列データと関連タグは、互いの結果を使わないので並べて取る
+    const [tagData, relatedTags] = await Promise.all([
+      prisma.$queryRaw<{ date: string; count: bigint }[]>`
         SELECT
           TO_CHAR(a."publishedAt" AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD') as date,
-          COUNT(DISTINCT a.id) as count
+          COUNT(*) as count
         FROM "Tag" t
         JOIN "_ArticleToTag" at ON t.id = at."B"
         JOIN "Article" a ON at."A" = a.id
@@ -45,27 +45,26 @@ async function loadTrendAnalysis(days: number, tagName?: string) {
           AND ${period}
         GROUP BY 1
         ORDER BY date ASC
-      `;
-
-    // 関連タグを取得
-    const relatedTags = await prisma.$queryRaw<
-      { name: string; count: bigint }[]
-    >`
-        SELECT
-          t2.name,
-          COUNT(DISTINCT a.id) as count
-        FROM "Tag" t1
-        JOIN "_ArticleToTag" at1 ON t1.id = at1."B"
-        JOIN "Article" a ON at1."A" = a.id
-        JOIN "_ArticleToTag" at2 ON a.id = at2."A"
-        JOIN "Tag" t2 ON at2."B" = t2.id
-        WHERE lower(t1.name) = lower(${tagName})
-          AND lower(t2.name) <> lower(${tagName})
-          AND ${period}
-        GROUP BY t2.name
-        ORDER BY count DESC
+      `,
+      prisma.$queryRaw<{ name: string; count: bigint }[]>`
+        WITH related AS (
+          SELECT at2."B" AS tag_id, COUNT(*) AS count
+          FROM "Tag" t1
+          JOIN "_ArticleToTag" at1 ON t1.id = at1."B"
+          JOIN "Article" a ON at1."A" = a.id
+          JOIN "_ArticleToTag" at2 ON a.id = at2."A"
+          WHERE lower(t1.name) = lower(${tagName})
+            AND at2."B" <> t1.id
+            AND ${period}
+          GROUP BY at2."B"
+        )
+        SELECT t2.name, r.count
+        FROM related r
+        JOIN "Tag" t2 ON t2.id = r.tag_id
+        ORDER BY r.count DESC, t2.name ASC
         LIMIT 10
-      `;
+      `,
+    ]);
 
     return {
       tag: tagName,
@@ -84,56 +83,52 @@ async function loadTrendAnalysis(days: number, tagName?: string) {
       },
     };
   } else {
-    // 全体のトレンド分析
-    const topTags = await prisma.$queryRaw<
-      { name: string; total_count: bigint }[]
+    // 全体のトレンド分析。上位 10 タグとその日ごとの件数を 1 回の問い合わせで取る。
+    // タグ × 日で 1 度だけ数え、合計の多い 10 タグの行だけを返す。(A, B) が主キーなので DISTINCT は要らない
+    const rows = await prisma.$queryRaw<
+      { name: string; total_count: bigint; date: string; count: bigint }[]
     >`
+        WITH daily AS MATERIALIZED (
+          SELECT
+            at."B" AS tag_id,
+            (a."publishedAt" AT TIME ZONE 'Asia/Tokyo')::date AS day,
+            COUNT(*) AS count
+          FROM "Article" a
+          JOIN "_ArticleToTag" at ON at."A" = a.id
+          WHERE ${period}
+          GROUP BY 1, 2
+        ),
+        totals AS (
+          SELECT tag_id, SUM(count)::bigint AS total_count
+          FROM daily
+          GROUP BY tag_id
+        ),
+        top_tags AS (
+          SELECT t.id, t.name, totals.total_count
+          FROM totals
+          JOIN "Tag" t ON t.id = totals.tag_id
+          ORDER BY totals.total_count DESC, t.name ASC
+          LIMIT 10
+        )
         SELECT
-          t.name,
-          COUNT(DISTINCT a.id) as total_count
-        FROM "Tag" t
-        JOIN "_ArticleToTag" at ON t.id = at."B"
-        JOIN "Article" a ON at."A" = a.id
-        WHERE ${period}
-        GROUP BY t.name
-        ORDER BY total_count DESC
-        LIMIT 10
+          top_tags.name,
+          top_tags.total_count,
+          TO_CHAR(daily.day, 'YYYY-MM-DD') as date,
+          daily.count
+        FROM top_tags
+        JOIN daily ON daily.tag_id = top_tags.id
+        ORDER BY top_tags.total_count DESC, top_tags.name ASC, daily.day ASC
       `;
 
-    // 上位タグの時系列データ
-    let timelineData: { date: string; tag_name: string; count: bigint }[] = [];
-
-    if (topTags.length > 0) {
-      const tagNames = topTags.map((t) => t.name);
-      timelineData = await prisma.$queryRaw<
-        { date: string; tag_name: string; count: bigint }[]
-      >`
-          SELECT
-            TO_CHAR(a."publishedAt" AT TIME ZONE 'Asia/Tokyo', 'YYYY-MM-DD') as date,
-            t.name as tag_name,
-            COUNT(DISTINCT a.id) as count
-          FROM "Tag" t
-          JOIN "_ArticleToTag" at ON t.id = at."B"
-          JOIN "Article" a ON at."A" = a.id
-          WHERE ${period}
-            AND t.name IN (${Prisma.join(tagNames)})
-          GROUP BY 1, t.name
-          ORDER BY date ASC, count DESC
-        `;
+    // データを整形（行はタグの順位の順に並ぶ）
+    const topTags: { name: string; totalCount: number }[] = [];
+    const timelineByDate: Record<string, Record<string, number>> = {};
+    for (const row of rows) {
+      if (topTags.at(-1)?.name !== row.name) {
+        topTags.push({ name: row.name, totalCount: Number(row.total_count) });
+      }
+      (timelineByDate[row.date] ??= {})[row.name] = Number(row.count);
     }
-
-    // データを整形
-    const timelineByDate = timelineData.reduce(
-      (acc, item) => {
-        const date = item.date;
-        if (!acc[date]) {
-          acc[date] = {};
-        }
-        acc[date][item.tag_name] = Number(item.count);
-        return acc;
-      },
-      {} as Record<string, Record<string, number>>
-    );
 
     // 全日付で全タグのデータを保証（日付は SQL と同じ日本時間の暦日）
     const dates = jstDateKeys(startDate, now);
@@ -148,10 +143,7 @@ async function loadTrendAnalysis(days: number, tagName?: string) {
     });
 
     return {
-      topTags: topTags.map((t) => ({
-        name: t.name,
-        totalCount: Number(t.total_count),
-      })),
+      topTags,
       timeline: completeTimeline,
       period: {
         from: startDate.toISOString(),

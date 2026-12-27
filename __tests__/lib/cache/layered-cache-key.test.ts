@@ -96,15 +96,21 @@ describe('LayeredCache cache key generation', () => {
     expect(defaultKey).toBe(descKey);
   });
 
-  it('should include sortBy in count cache keys', () => {
-    const publishedAtKey = cache.generateCountKey({ sortBy: 'publishedAt' });
-    const createdAtKey = cache.generateCountKey({ sortBy: 'createdAt' });
-    const defaultKey = cache.generateCountKey({});
+  it('should separate count cache keys by the date column only when filtering by date', () => {
+    const keyOf = (params: Parameters<typeof cache.generateCountKey>[0]) =>
+      cache.generateCountKey(params);
 
-    expect(publishedAtKey).not.toBe(createdAtKey);
-    expect(publishedAtKey).toContain('sortBy:publishedAt');
-    expect(createdAtKey).toContain('sortBy:createdAt');
-    expect(defaultKey).toBe(publishedAtKey);
+    // 日付で絞るときは、並び順で見る列（公開日・取り込み日）が変わるので分ける
+    const dateFrom = '2026-01-01';
+    expect(keyOf({ sortBy: 'publishedAt', dateFrom })).not.toBe(
+      keyOf({ sortBy: 'createdAt', dateFrom })
+    );
+    expect(keyOf({ sortBy: 'bookmarks', dateFrom })).toBe(
+      keyOf({ sortBy: 'publishedAt', dateFrom })
+    );
+    // 絞らなければ、並び順は件数に効かない
+    expect(keyOf({ sortBy: 'createdAt' })).toBe(keyOf({ sortBy: 'publishedAt' }));
+    expect(keyOf({})).toBe(keyOf({ sortBy: 'publishedAt' }));
   });
 
   it('should include sortOrder in search cache keys', () => {

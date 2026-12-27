@@ -10,6 +10,7 @@
 
 import { Prisma, PrismaClient } from '@/lib/prisma-exports';
 import { env } from '@/lib/config/env';
+import { detoastedVector } from '@/lib/database/detoasted-vector';
 
 /**
  * 分野に入るとみなす点数の下限。開発 DB の直近 7 日の記事（技術者向けは 1 日約 290 件）で、この値の付近の記事は
@@ -45,7 +46,9 @@ const INTEREST_SCORE_LOCK = Prisma.sql`hashtext('ArticleInterestScore')`;
 /**
  * 点数を書く SELECT（"articleId", "categoryId", "embeddingId", score）。
  * 有効な分野のうち、重心のあるものだけを使う。重心がゼロのベクトルだと cos が NaN になり、
- * PostgreSQL では NaN がどの数より大きく並んでしきい値を通るので除く
+ * PostgreSQL では NaN がどの数より大きく並んでしきい値を通るので除く。
+ * 内側の OFFSET 0 は、埋め込みを読む回数（detoastedVector の説明）と、距離の計算（選択と 2 つの条件で
+ * 使う）を、組ごとに 1 回にするため
  */
 function scoreRows(articleFilter: Prisma.Sql): Prisma.Sql {
   const { key, model, version } = getInterestEmbedding();
@@ -56,15 +59,24 @@ function scoreRows(articleFilter: Prisma.Sql): Prisma.Sql {
         e."articleId",
         c.id AS "categoryId",
         e.id AS "embeddingId",
-        1 - (e.embedding <=> c."centroidEmbedding") AS score
-      FROM "ArticleEmbedding" e
-      CROSS JOIN "InterestCategory" c
-      WHERE e."embeddingKey" = ${key}::text::"EmbeddingKey"
-        AND e.model = ${model}
-        AND e.version = ${version}
-        AND c."isActive" = true
-        AND c."centroidEmbedding" IS NOT NULL
-        ${articleFilter}
+        1 - (e.embedding <=> c.centroid) AS score
+      FROM (
+        SELECT ae.id, ae."articleId", ${detoastedVector(Prisma.sql`ae.embedding`)} AS embedding
+        FROM "ArticleEmbedding" ae
+        WHERE ae."embeddingKey" = ${key}::text::"EmbeddingKey"
+          AND ae.model = ${model}
+          AND ae.version = ${version}
+          ${articleFilter}
+        OFFSET 0
+      ) e
+      CROSS JOIN (
+        SELECT ic.id, ${detoastedVector(Prisma.sql`ic."centroidEmbedding"`)} AS centroid
+        FROM "InterestCategory" ic
+        WHERE ic."isActive" = true
+          AND ic."centroidEmbedding" IS NOT NULL
+        OFFSET 0
+      ) c
+      OFFSET 0
     ) s
     WHERE s.score >= ${INTEREST_SCORE_THRESHOLD}
       AND s.score <> 'NaN'::float8
@@ -94,7 +106,7 @@ export async function refreshInterestScoresForArticle(
     // 戻り値が void の関数は $queryRaw で受け取れないので $executeRaw で呼ぶ
     db.$executeRaw`SELECT pg_advisory_xact_lock_shared(${INTEREST_SCORE_LOCK})`,
     db.$executeRaw`DELETE FROM "ArticleInterestScore" WHERE "articleId" = ${articleId}`,
-    db.$executeRaw(insertScores(Prisma.sql`AND e."articleId" = ${articleId}`)),
+    db.$executeRaw(insertScores(Prisma.sql`AND ae."articleId" = ${articleId}`)),
   ]);
   return inserted;
 }

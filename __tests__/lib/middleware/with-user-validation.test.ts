@@ -120,6 +120,43 @@ describe('with-user-validation middleware', () => {
       );
     });
 
+    it('uses deletedAt in the session without querying the user again', async () => {
+      mockResolveSession.mockResolvedValue({
+        user: { id: 'user-1', deletedAt: null },
+      });
+      const handler = jest.fn().mockResolvedValue(new Response(null, { status: 204 }));
+
+      const response = await withUserValidation(handler)(makeRequest(), {});
+
+      expect(response.status).toBe(204);
+      expect(mockFindUnique).not.toHaveBeenCalled();
+      expect(handler).toHaveBeenCalledWith(
+        expect.any(NextRequest),
+        expect.objectContaining({
+          validatedUser: { id: 'user-1', deletedAt: null },
+        })
+      );
+    });
+
+    it.each([
+      ['the session says so', { id: 'user-1', deletedAt: new Date('2026-01-01') }, undefined],
+      ['the database says so', { id: 'user-1' }, { id: 'user-1', deletedAt: new Date('2026-01-01') }],
+      ['the user row is missing', { id: 'user-1' }, null],
+    ])('returns 401 for a deleted user when %s', async (_name, sessionUser, row) => {
+      mockResolveSession.mockResolvedValue({ user: sessionUser });
+      mockFindUnique.mockResolvedValue(row);
+      const handler = jest.fn();
+
+      const response = await withUserValidation(handler)(makeRequest(), {});
+
+      expect(response.status).toBe(401);
+      expect(await response.json()).toMatchObject({
+        code: 'USER_DELETED',
+        requiresLogout: true,
+      });
+      expect(handler).not.toHaveBeenCalled();
+    });
+
     it('returns JSON 500 when resolving the session throws', async () => {
       mockResolveSession.mockRejectedValue(new Error('session store down'));
       const handler = jest.fn();

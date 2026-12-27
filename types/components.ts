@@ -1,5 +1,5 @@
 // コンポーネント関連の型定義
-import { ArticleWithRelations, ArticleWithUserData, SourceWithCount, TagWithCount } from './models';
+import { ArticleCardData, ArticleWithRelations, ArticleWithUserData, SourceWithCount, TagWithCount } from './models';
 
 // 表示モード
 export type ViewMode = 'card' | 'list' | 'compact';
@@ -9,7 +9,12 @@ export type ViewMode = 'card' | 'list' | 'compact';
 // - companyName: for hatena_blog_dev articles
 // - contentLength: pre-calculated content length for reading time display (content itself is excluded for performance)
 export interface ArticleCardProps {
-  article: ArticleWithRelations & { companyName?: string; contentLength?: number | null };
+  article: ArticleCardData & {
+    companyName?: string;
+    contentLength?: number | null;
+    /** contentLength の無い記事で、CompactCard が文字数を出すのに使う */
+    content?: string | null;
+  };
   showSource?: boolean;
   showTags?: boolean;
   onTagClick?: (tagName: string) => void;

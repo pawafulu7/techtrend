@@ -20,7 +20,10 @@ import {
   refreshAllInterestScores,
 } from './interest-scores';
 
-/** 重心の更新と全記事の点数の書き直しを 1 つのトランザクションで行うときの上限（開発 DB の 12 万記事で約 8 秒） */
+/**
+ * 重心の保存と全記事の点数の書き直しを 1 つのトランザクションで行うときの上限。重心の計算（全記事の埋め込みを
+ * 読むので、本番では点数の計算より長くかかる）は入らない。入れていたときは、この上限を超えて失敗する週が多かった
+ */
 const REFRESH_TRANSACTION_TIMEOUT_MS = 120_000;
 
 /** 分野ごとの重心の計算結果 */
@@ -53,7 +56,9 @@ export class CentroidService {
    * どの分野にも記事が無いときは、何も変えずに例外を投げる
    */
   async refreshCentroidsAndScores(): Promise<CentroidRefreshResult> {
-    const { key, model, version } = getInterestEmbedding();
+    // 重心の計算は読むだけで長くかかるので、トランザクションとロックの外で行う。計算の間に 1 記事ずつの処理が
+    // 前の重心で書いた点数は、下でロックを取った後に全件を消して書き直す
+    const centroidByCategory = await this.computeCentroids();
 
     return this.db.$transaction(
       async (tx) => {
@@ -65,36 +70,6 @@ export class CentroidService {
           select: { id: true, slug: true },
         });
 
-        // 同じ記事が分野のタグを複数持っていても、分野ごとに 1 回だけ数える
-        const rows = await tx.$queryRaw<RawCentroidRow[]>`
-          WITH category_articles AS (
-            SELECT DISTINCT ON (tcm."categoryId", ae."articleId")
-              tcm."categoryId" AS category_id,
-              ae.embedding
-            FROM "TagCategoryMapping" tcm
-            INNER JOIN "_ArticleToTag" at ON at."B" = tcm."tagId"
-            INNER JOIN "ArticleEmbedding" ae ON ae."articleId" = at."A"
-            WHERE ae."embeddingKey" = ${key}::text::"EmbeddingKey"
-              AND ae.model = ${model}
-              AND ae.version = ${version}
-          ),
-          all_articles AS (
-            SELECT AVG(embedding) AS mean
-            FROM "ArticleEmbedding"
-            WHERE "embeddingKey" = ${key}::text::"EmbeddingKey"
-              AND model = ${model}
-              AND version = ${version}
-          )
-          SELECT
-            category_id,
-            (AVG(embedding) - (SELECT mean FROM all_articles))::text AS centroid,
-            COUNT(*) AS sample_count
-          FROM category_articles
-          GROUP BY category_id
-        `;
-        const centroidByCategory = new Map(
-          rows.map((row) => [row.category_id, row])
-        );
         // どの分野にも記事が無いのは、対応付けや埋め込みの不調。重心と点数を消さずに前のまま残す
         if (
           categories.length > 0 &&
@@ -154,6 +129,40 @@ export class CentroidService {
       },
       { timeout: REFRESH_TRANSACTION_TIMEOUT_MS }
     );
+  }
+
+  /** 分野ごとの重心（記事のある分野だけ）を計算する。書き込まない */
+  private async computeCentroids(): Promise<Map<string, RawCentroidRow>> {
+    const { key, model, version } = getInterestEmbedding();
+
+    // 同じ記事が分野のタグを複数持っていても、分野ごとに 1 回だけ数える
+    const rows = await this.db.$queryRaw<RawCentroidRow[]>`
+      WITH category_articles AS (
+        SELECT DISTINCT ON (tcm."categoryId", ae."articleId")
+          tcm."categoryId" AS category_id,
+          ae.embedding
+        FROM "TagCategoryMapping" tcm
+        INNER JOIN "_ArticleToTag" at ON at."B" = tcm."tagId"
+        INNER JOIN "ArticleEmbedding" ae ON ae."articleId" = at."A"
+        WHERE ae."embeddingKey" = ${key}::text::"EmbeddingKey"
+          AND ae.model = ${model}
+          AND ae.version = ${version}
+      ),
+      all_articles AS (
+        SELECT AVG(embedding) AS mean
+        FROM "ArticleEmbedding"
+        WHERE "embeddingKey" = ${key}::text::"EmbeddingKey"
+          AND model = ${model}
+          AND version = ${version}
+      )
+      SELECT
+        category_id,
+        (AVG(embedding) - (SELECT mean FROM all_articles))::text AS centroid,
+        COUNT(*) AS sample_count
+      FROM category_articles
+      GROUP BY category_id
+    `;
+    return new Map(rows.map((row) => [row.category_id, row]));
   }
 }
 

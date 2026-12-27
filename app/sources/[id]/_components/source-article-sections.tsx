@@ -4,11 +4,11 @@ import { Calendar, TrendingUp } from 'lucide-react';
 import { Card, CardContent } from '@/components/ui-v2/card-v2';
 import { ArticleCard } from '@/app/components/article/card';
 import { useFavoriteStatuses } from '@/app/hooks/use-favorite-statuses';
-import type { ArticleWithRelations } from '@/types/models';
+import type { ArticleCardData } from '@/types/models';
 
 interface SourceArticleSectionsProps {
-  recentArticles: ArticleWithRelations[];
-  topArticles: ArticleWithRelations[];
+  recentArticles: ArticleCardData[];
+  topArticles: ArticleCardData[];
 }
 
 /**
